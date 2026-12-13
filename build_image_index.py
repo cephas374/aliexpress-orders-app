@@ -12,10 +12,15 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+import os
+
+from config import IMAGES_DIR, resolve_path
 from db import connect, ensure_schema
 
-ARCHIVE = Path("/mnt/HDD1/PROJECT/Aliexpress/archive/2026-11-13/images")
-LIVE = Path("/mnt/HDD1/PROJECT STUFF/ALIEXPRESS/images")
+# Optional extra folder of older pictures to index (e.g. ./archive/images).
+_archive = os.environ.get("ALIEXPRESS_ARCHIVE_IMAGES_DIR", "").strip()
+ARCHIVE = resolve_path(_archive, Path(__file__).resolve().parent / "archive" / "images")
+LIVE = IMAGES_DIR
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 
 

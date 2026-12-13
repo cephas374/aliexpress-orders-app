@@ -2,6 +2,12 @@
 setlocal
 cd /d "%~dp0"
 
+if not exist ".env" (
+  echo No .env found. Running first-time setup...
+  py -3.12 configure.py
+  echo.
+)
+
 if not exist "data\aliexpress.sqlite" (
   echo Creating empty SQLite database...
   py -3.12 reset_db.py

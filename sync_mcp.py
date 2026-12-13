@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import shutil
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,8 +18,13 @@ from db import connect, ensure_category, ensure_schema
 from item_identity import group_key, image_key
 from image_index import image_for_order_product
 
-BUN = Path.home() / ".bun" / "bin" / "bun"
-REPO = Path.home() / "opt" / "aliexpress-mcp"
+# Both are set during initial setup (python configure.py) and stored in .env.
+# ALIEXPRESS_BUN: path to the Bun executable (defaults to "bun" on PATH).
+# ALIEXPRESS_MCP_DIR: folder of the optional aliexpress-mcp checkout.
+_bun_env = os.environ.get("ALIEXPRESS_BUN", "").strip()
+BUN = Path(_bun_env).expanduser() if _bun_env else Path(shutil.which("bun") or "bun")
+_mcp_env = os.environ.get("ALIEXPRESS_MCP_DIR", "").strip()
+REPO = Path(_mcp_env).expanduser() if _mcp_env else Path(__file__).resolve().parent / "aliexpress-mcp"
 CLI = [str(BUN), "run", "src/bin.ts"]
 
 
@@ -235,7 +241,14 @@ def import_orders(orders: list[dict]) -> int:
     return written
 
 
-MCP_CACHE = Path.home() / ".config" / "aliexpress-mcp" / "cache.db"
+def mcp_cache_path() -> Path:
+    raw = os.environ.get("ALIEXPRESS_MCP_CACHE", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / ".config" / "aliexpress-mcp" / "cache.db"
+
+
+MCP_CACHE = mcp_cache_path()
 REFUND_STATUS = {
     1: "All",
     2: "In progress",
@@ -425,7 +438,8 @@ def fetch_missing_refund_amounts() -> None:
     proc = subprocess.run(
         [str(BUN), str(script)],
         cwd=str(REPO),
-        env=env,
+        env=dict(env, ALIEXPRESS_MCP_DIR=str(REPO), ALIEXPRESS_MCP_CACHE=str(MCP_CACHE),
+                 REFUND_AMOUNT_OUT=env.get("REFUND_AMOUNT_OUT", str(DATA_DIR / "mcp-export" / "refund-amounts.jsonl"))),
         text=True,
     )
     if proc.returncode != 0:
@@ -440,7 +454,7 @@ def refresh_one_place() -> int:
     ensure_data_dir()
     conn = connect()
     ensure_schema(conn)
-    cache = sqlite3.connect(Path.home() / ".config" / "aliexpress-mcp" / "cache.db")
+    cache = sqlite3.connect(MCP_CACHE)
     try:
         numbers = [
             row[0]
@@ -584,12 +598,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-login-wait", action="store_true")
     args = ap.parse_args(argv)
 
-    if not BUN.is_file():
-        raise SystemExit(f"Bun not found at {BUN}")
+    if not (BUN.is_file() or shutil.which(str(BUN))):
+        raise SystemExit(
+            f"Bun not found ({BUN}). Install Bun or set ALIEXPRESS_BUN in .env (python configure.py)."
+        )
     if args.place:
         return refresh_one_place()
     if not REPO.is_dir():
-        raise SystemExit(f"aliexpress-mcp not found at {REPO}")
+        raise SystemExit(
+            f"aliexpress-mcp not found at {REPO}. Set ALIEXPRESS_MCP_DIR in .env (python configure.py)."
+        )
 
     ensure_session(wait=not args.no_login_wait)
     if args.daily:

@@ -5,7 +5,7 @@ cd /d "%~dp0"
 echo.
 echo  Enrich item pictures from ORDER DETAIL page
 echo  Class: .order-detail-item-content-img
-echo  Saves to: F:\PROJECT STUFF\ALIEXPRESS\images\orders\
+echo  Saves to: ./data/images/orders/
 echo.
 echo  Default: skip orders already enriched; open Chrome (manual login if needed)
 echo.

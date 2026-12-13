@@ -1,216 +1,175 @@
-# AliExpress Orders App (HTML5 + SQLite)
+# AliExpress Orders
 
-New app under `Aliexpress/` (legacy tools live in `OLD/`).
+A self-hosted web app for reviewing your AliExpress order history. It collects orders, refunds, item pictures, and package tracking into a local database and presents them in a browser interface with grouping, tagging, charts, and search.
 
-## Features
+## Overview
 
-- **SQLite** database in `data/aliexpress.sqlite`
-- **HTML5 UI** tabs:
-  - **By Item Name** — group by display name (or title); rename per line item
-  - **By Order ID** — orders with nested items & refunds
-  - **By Month / Year** — spend / refund charts + drill into a period
-  - **By Category** — auto or manual categories; bulk re-tag
-  - **Refunds** / **All Items**
-- Credentials for scraping via **environment variables only** (see `.env.example`)
-- Scrape helpers use **randomized delays** to reduce bot detection risk
+AliExpress Orders runs entirely on your own computer. A Python (Flask) backend serves a single-page HTML5 interface, and all data is kept in a local SQLite file. Orders can be collected either with a browser-based scraper (Playwright) or through the optional [aliexpress-mcp](https://github.com/maxwellmezadre/aliexpress-mcp) tool.
 
-## Item identity rules
+**SQLite is the preferred default database.** It is stored locally in the data directory (`./data/aliexpress.sqlite` by default), requires no external database server, and needs no additional setup.
 
-- **Name** comes from the **order page** (`order_title`), not product-page OG tags.
-- **By Item** groups by **name + order image** (`group_key`).  
-  Same title with a different order-page image = **separate items**.
-- Optional **display_name** rename is still supported and used when set.
+## Key features
 
-## Fresh scrape (you run it)
+- **Browse orders** grouped by item name, order ID, month/year, or category.
+- **Refunds** view with refund status and amounts.
+- **Packages and tracking**, including a lookup of the last known package location.
+- **Item pictures** downloaded from the order pages and shown next to each item.
+- **Rename, categorize, tag, and merge** items, including bulk edits.
+- **Spend and refund charts** by period.
+- **Image search**: find similar items by uploading a photo (local image comparison, with optional AI-assisted matching).
+- **Data audit** tools that check the database for gaps and inconsistencies.
 
-Do **not** import Downloads/CSV history. Pictures go to:
+## Prerequisites
 
-`F:\PROJECT STUFF\ALIEXPRESS\images\orders\<order_id>\`
-
-### Wipe once only
-
-```bat
-cd Aliexpress
-py -3.12 reset_db.py
-```
-
-(Confirm with `YES`. Does **not** wipe pictures unless you add `--also-images`.)
-
-### Every other run — append / resume (keeps DB)
-
-```bat
-cd Aliexpress
-py -3.12 -m pip install -r requirements.txt
-py -3.12 -m playwright install chromium
-
-py -3.12 scrape_orders.py
-REM or double-click:
-scrape_orders.bat
-```
-
-### Refunds scrape
-
-**Manual login by default** (most reliable with CAPTCHA). Reuses the shared
-browser profile (or your existing orders profile) so you only log in once.
-
-```bat
-py -3.12 scrape_refunds.py
-REM or:
-scrape_refunds.bat
-
-REM optional: auto-fill .env email/password, still do CAPTCHA yourself
-py -3.12 scrape_refunds.py --auto-login
-```
-
-### Pictures (correct source)
-
-**Canonical image** for each line item is on the **order detail** page:
-
-`.order-detail-item-content-img`
-
-```bat
-REM After orders are scraped, enrich images from each order detail page:
-py -3.12 enrich_order_images.py --max-orders 20
-REM or all pending:
-enrich_order_images.bat
-
-REM single order:
-py -3.12 enrich_order_images.py --order-id 8212805324454408
-```
-
-Saves under `F:\PROJECT STUFF\ALIEXPRESS\images\orders\<order_id>\`.  
-Then restart `start.bat`.
-
-Optional credentials (auto-fill only; CAPTCHA still manual):
-
-```bat
-set ALIEXPRESS_EMAIL=you@example.com
-set ALIEXPRESS_PASSWORD=...
-```
-
-Slow pacing (seconds):
-
-```bat
-set ALIEXPRESS_SCRAPE_DELAY_MIN=3
-set ALIEXPRESS_SCRAPE_DELAY_MAX=8
-set ALIEXPRESS_SCRAPE_PAGE_DELAY_MIN=5
-set ALIEXPRESS_SCRAPE_PAGE_DELAY_MAX=15
-```
-
-Test on a few pages first:
-
-```bat
-py -3.12 scrape_orders.py --max-pages 2
-```
-
-Then open the UI:
-
-```bat
-py -3.12 app.py
-```
-
-Raw page HTML is saved under `data/scrape_raw/` for debugging.
-
-**Optional** re-import of old exports (usually not wanted):
-
-```bat
-py -3.12 build_sqlite.py --from-csv
-```
+- Python 3.10 or newer
+- Python packages listed in `requirements.txt` (Flask, Playwright, Beautiful Soup, Pillow, and others)
+- Playwright's Chromium browser (only needed for the browser scrapers)
+- Optional: [Bun](https://bun.sh) and an [aliexpress-mcp](https://github.com/maxwellmezadre/aliexpress-mcp) checkout, if you want to sync through MCP
+- Optional: an OpenAI API key, if you want AI-assisted photo search
 
 ## Quick start
 
-```bat
-cd Aliexpress
-py -3.12 -m pip install -r requirements.txt
-py -3.12 scrape_orders.py
-py -3.12 app.py
+```bash
+# 1. Get the code
+git clone https://github.com/cephas374/aliexpress-orders-app.git
+cd aliexpress-orders-app
+
+# 2. Install dependencies
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m playwright install chromium
+
+# 3. Initial setup (folders, optional credentials, port)
+python configure.py
+
+# 4. Collect your orders (pick one)
+python sync_mcp.py --daily       # via aliexpress-mcp (optional)
+python scrape_orders.py          # or via the browser scraper
+python scrape_refunds.py         # refunds via the browser scraper
+
+# 5. Start the web app
+python app.py
 ```
 
-Wipe DB only when you intentionally want a clean start (`reset_db.py`).
+Then open **http://127.0.0.1:5055** in your browser.
 
-Or double-click `start.bat`.
+On Windows you can also use the helper scripts `start.bat`, `scrape_orders.bat`, `scrape_refunds.bat`, and `enrich_order_images.bat`. `start.bat` runs `configure.py` automatically if no `.env` file exists yet.
 
-Open: **http://127.0.0.1:5055** (listens on **0.0.0.0:5055**)
+### Initial setup
 
-### Build options
+`python configure.py` asks for:
 
-| Command | Effect |
-|---------|--------|
-| `py -3.12 build_sqlite.py` | Migrate from Downloads legacy DB if present, else CSV |
-| `py -3.12 build_sqlite.py --from-db PATH` | Copy/migrate a specific `.sqlite` |
-| `py -3.12 build_sqlite.py --from-csv --force` | Rebuild from CSV exports |
-| `py -3.12 build_sqlite.py --empty --force` | Empty schema only |
+| Prompt | Default | Notes |
+| --- | --- | --- |
+| Data directory | `./data` | Holds the SQLite database and caches |
+| Images directory | `./data/images` | Order pictures |
+| Import directory | `./imports` | Optional, only for importing old CSV/JSON exports |
+| aliexpress-mcp folder | not set | Optional, only for MCP syncing |
+| AliExpress email / password | not set | Optional; input is hidden. Manual browser login works without saving them |
+| OpenAI API key | not set | Optional; input is hidden |
+| Host and port | `0.0.0.0` / `5055` | Use `127.0.0.1` to restrict access to this computer |
 
-Default import root:
+The answers are saved to `.env`, and the folders are created automatically. Running `configure.py` again shows your current values as defaults and asks before overwriting. Use `python configure.py --defaults` to accept all defaults without prompts.
 
-`C:\path\to\aliexpress_orders_merged`
+If the app starts without a `.env` file, it creates the default local folders and prints a reminder to run `python configure.py`.
 
-Override with `ALIEXPRESS_IMPORT_ROOT`.
+## Collecting data
 
-## Renaming items
+| Command | Purpose |
+| --- | --- |
+| `python scrape_orders.py` | Scrape recent orders in a browser (default: last 30 days). Add `--all` for the full history or `--days N`. |
+| `python scrape_refunds.py` | Scrape refunds in a browser. Add `--auto-login` to fill in saved login details; CAPTCHA is always completed manually. |
+| `python enrich_order_images.py` | Download item pictures from order detail pages. |
+| `python sync_mcp.py --daily` | Sync the past month of orders and refunds, then tracking, through aliexpress-mcp. |
+| `python sync_mcp.py --all` | Sync the full order history through aliexpress-mcp. |
+| `python build_image_index.py` | Build the picture index used for image search. |
 
-On any item card (or order modal):
+The scrapers open a browser window. Log in to AliExpress there when asked; the saved browser profile is reused on later runs.
 
-1. Edit **Display name**
-2. Click **Save**
+## Configuration reference
 
-Grouping **By Item Name** uses:
+Settings are read from environment variables and from the `.env` file in the app folder. See `.env.example` for a documented template. Relative paths are resolved from the app folder.
 
-`display_name` if set, otherwise original `title`.
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ALIEXPRESS_DATA_DIR` | `./data` | Data directory (SQLite database, caches) |
+| `ALIEXPRESS_DB` | `<data dir>/aliexpress.sqlite` | SQLite database file |
+| `ALIEXPRESS_MEDIA_ROOT` | `<data dir>` | Root folder served under `/media` |
+| `ALIEXPRESS_IMAGES_DIR` | `<media root>/images` | Order pictures (stored in `orders/<order_id>/`) |
+| `ALIEXPRESS_ARCHIVE_IMAGES_DIR` | `./archive/images` | Optional older pictures included in the image index |
+| `ALIEXPRESS_IMPORT_ROOT` | `./imports` | Optional old exports for `build_sqlite.py --from-csv` |
+| `ALIEXPRESS_EMAIL` | empty | Optional AliExpress login for auto-fill |
+| `ALIEXPRESS_PASSWORD` | empty | Optional AliExpress password for auto-fill |
+| `ALIEXPRESS_MCP_DIR` | `./aliexpress-mcp` | Optional aliexpress-mcp checkout |
+| `ALIEXPRESS_BUN` | `bun` on `PATH` | Bun executable used to run aliexpress-mcp |
+| `ALIEXPRESS_MCP_CACHE` | `~/.config/aliexpress-mcp/cache.db` | aliexpress-mcp cache database |
+| `REFUND_AMOUNT_OUT` | `<data dir>/mcp-export/refund-amounts.jsonl` | Output of the refund-amount fetch script |
+| `OPENAI_API_KEY` | empty | Optional key for AI-assisted photo search |
+| `ALIEXPRESS_CHATGPT_AUTH_FILE` | empty | Optional JSON auth file holding a ChatGPT access token (alternative to the API key) |
+| `ALIEXPRESS_PHOTO_MODEL` | `gpt-5.6-luna` | Model used for photo descriptions |
+| `ALIEXPRESS_SCRAPE_DELAY_MIN` / `_MAX` | `2.5` / `7.0` | Randomized delay between item actions (seconds) |
+| `ALIEXPRESS_SCRAPE_PAGE_DELAY_MIN` / `_MAX` | `4.0` / `12.0` | Randomized delay between pages (seconds) |
+| `ALIEXPRESS_HOST` | `0.0.0.0` | Address the web server listens on |
+| `ALIEXPRESS_PORT` | `5055` | Port of the web server |
 
-Bulk rename: select items → sidebar **Bulk rename**.
+### Folders created at runtime
 
-## Categories
+| Folder | Contents |
+| --- | --- |
+| `data/` | SQLite database, scrape cache, logs |
+| `data/images/orders/<order_id>/` | Downloaded item pictures |
+| `imports/` | Optional old exports |
 
-- Change the category dropdown on an item (saved as `category_method = manual`)
-- Bulk apply from the sidebar
-- Add custom categories anytime
+All of these are excluded from version control.
 
-## Scraping (credentials + slow pace)
-
-```powershell
-$env:ALIEXPRESS_EMAIL = "you@example.com"
-$env:ALIEXPRESS_PASSWORD = "..."
-# optional pacing
-$env:ALIEXPRESS_SCRAPE_DELAY_MIN = "3"
-$env:ALIEXPRESS_SCRAPE_DELAY_MAX = "8"
-```
-
-Use `scrape_helpers.py` (`human_delay`, `page_delay`, `credentials`) from future scrape scripts.
-Legacy scrapers are under `OLD/` — **do not commit passwords**. Prefer env vars.
-
-## Data audit (double-check on AliExpress)
-
-```bat
-py -3.12 audit_data.py
-py -3.12 audit_data.py --sample 15 --probe --probe-count 10
-```
-
-Writes under `data/audits/<timestamp>/`:
-
-| File | Purpose |
-|------|---------|
-| `AUDIT_REPORT.md` | Integrity findings + manual checklist |
-| `verify_samples.csv` | Curated orders with AliExpress URLs — fill `result` / `notes` |
-| `verify_samples.json` | Same samples with nested items/refunds |
-| `audit_summary.json` | Machine-readable findings |
-
-**How to verify:** log into AliExpress → open links in `verify_samples.csv` → confirm date, status, total, line items, refunds → mark `PASS` / `FAIL` / `PARTIAL`.
-
-HTTP `--probe` only checks public URL reachability (often login redirect). Real verification requires a logged-in browser.
-
-## Layout
+## Project structure
 
 ```
-Aliexpress/
-  app.py              # Flask API + static host
-  build_sqlite.py     # DB build / migrate
-  audit_data.py       # Data integrity + AliExpress verify pack
-  config.py           # paths & env
-  db.py               # schema
-  scrape_helpers.py   # delays + credentials
-  static/index.html   # HTML5 UI
-  data/               # aliexpress.sqlite + audits/
-  OLD/                # previous scripts
-  start.bat
+aliexpress-orders-app/
+├── app.py                    Flask web server and JSON API
+├── configure.py              Interactive first-time setup (writes .env)
+├── config.py                 Loads .env and resolves folders and settings
+├── db.py                     SQLite schema and connection helpers
+├── static/index.html         Web interface
+├── scrape_orders.py          Browser scraper for orders
+├── scrape_refunds.py         Browser scraper for refunds
+├── browser_session.py        Shared Playwright browser/login helpers
+├── scrape_helpers.py         Scraping utilities and credential lookup
+├── sync_mcp.py               Sync via the optional aliexpress-mcp tool
+├── fetch_refund_amounts.ts   Refund amount lookup through aliexpress-mcp (Bun)
+├── order_images.py           Item picture extraction
+├── enrich_order_images.py    Download pictures from order detail pages
+├── fix_images_from_raw.py    Repair picture links from saved pages
+├── build_image_index.py      Picture index for image search
+├── image_index.py            Picture index lookups
+├── image_search.py           Image similarity search
+├── chatgpt_photo.py          Optional AI-assisted photo search
+├── item_identity.py          Rules for grouping identical items
+├── actions.py                Background actions triggered from the web UI
+├── audit_data.py             Data audit and verification report
+├── build_sqlite.py           Create the database or import old exports
+├── reset_db.py               Reset the database (asks for confirmation)
+├── requirements.txt          Python dependencies
+├── .env.example              Configuration template
+└── *.bat                     Windows helper scripts
 ```
+
+## Data audit and maintenance
+
+- **Audit the database:** `python audit_data.py` checks for missing fields, orphaned rows, and other inconsistencies and writes a verification report. Add `--sample 15` to control sample sizes.
+- **Reset the database:** `python reset_db.py` recreates an empty database after confirmation. Pictures are kept unless you pass `--also-images`.
+- **Rebuild or import:** `python build_sqlite.py` creates the schema; `--from-csv` imports old exports from the import directory.
+- **Backups:** copy the SQLite file in the data directory and the images directory.
+
+## Security
+
+- Credentials (AliExpress login, API keys) stay on your computer in `.env`, which is excluded from version control by `.gitignore`.
+- Never commit `.env`, browser profiles, session files, or the database. The database and downloaded pages contain your personal order history.
+- Login details are optional. You can always log in manually in the browser window instead.
+- By default the web server listens on all network interfaces (`0.0.0.0`) and has no login of its own. Set `ALIEXPRESS_HOST=127.0.0.1` if only this computer should have access, and do not expose the port to the internet.
+- `open_firewall_5055.bat` opens port 5055 in Windows Firewall for access from other devices on your local network. Run it only if you need that.
+
+## Credits / Acknowledgments
+
+- [maxwellmezadre/aliexpress-mcp](https://github.com/maxwellmezadre/aliexpress-mcp) - used for syncing AliExpress orders, refunds, and tracking via `sync_mcp.py` and `fetch_refund_amounts.ts`.

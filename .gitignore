@@ -1,14 +1,16 @@
-# secrets / logins
+# Secrets / logins
 .env
 .env.*
 !.env.example
 *.key
 *.enc
 auth.json
-# local data, browser profiles, caches
+
+# Local data, browser profiles, caches
 data/
+imports/
 archive/
-OLD/
+aliexpress-mcp/
 *_profile/
 __pycache__/
 *.pyc

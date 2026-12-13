@@ -2303,7 +2303,7 @@ def item_image(item_id: int):
 
 @app.get("/media/<path:subpath>")
 def media(subpath: str):
-    """Serve files under MEDIA_ROOT (F:\\PROJECT STUFF\\ALIEXPRESS)."""
+    """Serve files under MEDIA_ROOT (default: the data directory)."""
     base = MEDIA_ROOT.resolve()
     target = (MEDIA_ROOT / subpath).resolve()
     if not str(target).startswith(str(base)):
@@ -2315,6 +2315,15 @@ def media(subpath: str):
 
 
 def main():
+    import config
+
+    # First-run setup: create the local folders, and point to configure.py if
+    # no .env exists yet. Defaults are used until then, so the app still starts.
+    config.ensure_data_dir()
+    config.ensure_media_dirs()
+    if not config.is_configured():
+        print("No .env found - using defaults (./data, port 5055).")
+        print("Run  python configure.py  to choose folders, credentials, and port.")
     conn = get_db()
     n = conn.execute("SELECT COUNT(*) c FROM orders").fetchone()["c"]
     conn.close()
@@ -2324,8 +2333,11 @@ def main():
         print("DB is empty — scrape with:  py -3.12 scrape_orders.py")
         print("(Wipe once only if needed:  py -3.12 reset_db.py)")
     print(f"Listening on http://{HOST}:{PORT}")
-    from chatgpt_photo import start_background_index
-    start_background_index()
+    try:
+        from chatgpt_photo import start_background_index
+        start_background_index()
+    except Exception as exc:  # optional feature; never block startup
+        print(f"Photo search indexing not started: {exc}")
     if HOST in ("0.0.0.0", "::"):
         print(f"  Local:   http://127.0.0.1:{PORT}")
         print(f"  Network: http://<this-pc-ip>:{PORT}")

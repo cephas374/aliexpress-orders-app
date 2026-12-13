@@ -8,7 +8,7 @@ echo  - DEFAULT: past 30 days only (stops when older orders appear)
 echo  - Full list:  scrape_orders.bat --all
 echo  - Custom days: scrape_orders.bat --days 14
 echo  - Does NOT wipe the DB (append / update)
-echo  - Pictures: F:\PROJECT STUFF\ALIEXPRESS\images\orders\
+echo  - Pictures: ./data/images/orders/
 echo.
 echo  Wipe once only (if needed):
 echo    py -3.12 reset_db.py

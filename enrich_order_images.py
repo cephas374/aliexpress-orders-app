@@ -4,7 +4,7 @@ Fetch each order DETAIL page and set item pictures from:
   .order-detail-item-content-img
 
 Saves images under:
-  F:\\PROJECT STUFF\\ALIEXPRESS\\images\\orders\\<order_id>\\
+  <images dir>/orders/<order_id>/
 
 Usage:
   py -3.12 enrich_order_images.py

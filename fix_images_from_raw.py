@@ -26,7 +26,7 @@ def main() -> None:
     ap.add_argument(
         "--download",
         action="store_true",
-        help="Re-download fixed images to F:\\PROJECT STUFF\\ALIEXPRESS\\images\\orders",
+        help="Re-download fixed images to <images dir>/orders",
     )
     ap.add_argument(
         "--raw-dir",

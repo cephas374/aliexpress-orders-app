@@ -1,7 +1,7 @@
 """
 Wipe app SQLite — ONE TIME only when you want a clean start.
 
-Does NOT delete pictures under F:\\PROJECT STUFF\\ALIEXPRESS
+Does NOT delete pictures under <images dir>
 (unless you pass --also-images).
 
 Normal scrapes should use:  py -3.12 scrape_orders.py
@@ -21,7 +21,7 @@ def main() -> None:
     ap.add_argument(
         "--also-images",
         action="store_true",
-        help="Also delete F:\\PROJECT STUFF\\ALIEXPRESS\\images\\orders (careful)",
+        help="Also delete <images dir>/orders (careful)",
     )
     ap.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     args = ap.parse_args()

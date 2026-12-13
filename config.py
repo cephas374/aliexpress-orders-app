@@ -26,31 +26,41 @@ except ImportError:
             if _k and _k not in os.environ:
                 os.environ[_k] = _v
 
-DATA_DIR = Path(os.environ.get("ALIEXPRESS_DATA_DIR", APP_DIR / "data")).resolve()
-DB_PATH = Path(os.environ.get("ALIEXPRESS_DB", DATA_DIR / "aliexpress.sqlite")).resolve()
+ENV_FILE = _ENV_FILE
+
+
+def resolve_path(value: str | os.PathLike, default: Path) -> Path:
+    """Resolve a configured path. Relative paths are relative to the app folder."""
+    raw = str(value).strip() if value is not None else ""
+    if not raw:
+        return default.resolve()
+    path = Path(os.path.expandvars(raw)).expanduser()
+    if not path.is_absolute():
+        path = APP_DIR / path
+    return path.resolve()
+
+
+def _env_path(name: str, default: Path) -> Path:
+    return resolve_path(os.environ.get(name, ""), default)
+
+
+# SQLite is the default (and only required) database. It is a local file; no
+# external database server is needed.
+DATA_DIR = _env_path("ALIEXPRESS_DATA_DIR", APP_DIR / "data")
+DB_PATH = _env_path("ALIEXPRESS_DB", DATA_DIR / "aliexpress.sqlite")
 STATIC_DIR = APP_DIR / "static"
 
-# Pictures / media live on F: (not in the repo)
+# Pictures / media (not committed to the repo). Defaults live under data/.
 # Layout:
-#   F:\PROJECT STUFF\ALIEXPRESS\
-#     images\orders\<order_id>\item_01.jpg
-#     images\by_key\<image_key_hash>.jpg   (optional dedupe path)
-MEDIA_ROOT = Path(
-    os.environ.get("ALIEXPRESS_MEDIA_ROOT", r"F:\PROJECT STUFF\ALIEXPRESS")
-).resolve()
-IMAGES_DIR = Path(
-    os.environ.get("ALIEXPRESS_IMAGES_DIR", MEDIA_ROOT / "images")
-).resolve()
+#   data/images/orders/<order_id>/item_01.jpg
+#   data/images/by_key/<image_key_hash>.jpg   (optional dedupe path)
+MEDIA_ROOT = _env_path("ALIEXPRESS_MEDIA_ROOT", DATA_DIR)
+IMAGES_DIR = _env_path("ALIEXPRESS_IMAGES_DIR", MEDIA_ROOT / "images")
 ORDER_IMAGES_DIR = IMAGES_DIR / "orders"
 
-# Optional source of exported CSVs / legacy DB (Downloads merge folder)
+# Optional source of exported CSVs / legacy DB.
 # Only used if you explicitly run: build_sqlite.py --from-csv
-IMPORT_ROOT = Path(
-    os.environ.get(
-        "ALIEXPRESS_IMPORT_ROOT",
-        r"C:\path\to\aliexpress_orders_merged",
-    )
-).resolve()
+IMPORT_ROOT = _env_path("ALIEXPRESS_IMPORT_ROOT", APP_DIR / "imports")
 
 # Scraping credentials — never hardcode secrets in source
 ALIEXPRESS_EMAIL = os.environ.get("ALIEXPRESS_EMAIL", "").strip()
@@ -71,8 +81,13 @@ def ensure_data_dir() -> Path:
     return DATA_DIR
 
 
+def is_configured() -> bool:
+    """True once the initial setup (configure.py) has written a .env file."""
+    return ENV_FILE.is_file()
+
+
 def ensure_media_dirs() -> Path:
-    """Create picture folders under F:\\PROJECT STUFF\\ALIEXPRESS."""
+    """Create the picture folders."""
     MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     ORDER_IMAGES_DIR.mkdir(parents=True, exist_ok=True)

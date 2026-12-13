@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -18,29 +19,27 @@ from PIL import Image
 
 from db import connect, ensure_schema
 
-AUTH_PATH = Path.home() / ".hermes" / "auth.json"
+# Credentials are configured during initial setup (python configure.py) and kept
+# in the git-ignored .env file. Two options:
+#   OPENAI_API_KEY                 - an OpenAI API key (uses the OpenAI API)
+#   ALIEXPRESS_CHATGPT_AUTH_FILE   - a JSON auth file holding a ChatGPT/Codex
+#                                    access token (optional; advanced users)
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
+AUTH_FILE = os.environ.get("ALIEXPRESS_CHATGPT_AUTH_FILE", "").strip()
+OPENAI_URL = os.environ.get("OPENAI_RESPONSES_URL", "https://api.openai.com/v1/responses").strip()
 CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
-MODEL = "gpt-5.6-luna"
+MODEL = os.environ.get("ALIEXPRESS_PHOTO_MODEL", "gpt-5.6-luna").strip()
 _index_lock = threading.Lock()
 _index_started = False
 
 
-def _headers(token: str) -> dict[str, str]:
-    import sys
-
-    hermes = Path.home() / ".hermes" / "hermes-agent"
-    if str(hermes) not in sys.path:
-        sys.path.insert(0, str(hermes))
-    from agent.codex_headers import codex_cloudflare_headers
-
-    headers = codex_cloudflare_headers(token)
-    headers["Authorization"] = f"Bearer {token}"
-    headers["Content-Type"] = "application/json"
-    return headers
-
-
-def _token() -> str:
-    data = json.loads(AUTH_PATH.read_text(encoding="utf-8"))
+def _auth_file_token() -> str:
+    if not AUTH_FILE:
+        return ""
+    path = Path(AUTH_FILE).expanduser()
+    if not path.is_file():
+        return ""
+    data = json.loads(path.read_text(encoding="utf-8"))
     pool = (data.get("credential_pool") or {}).get("openai-codex") or []
     for entry in pool:
         token = (entry.get("access_token") or "").strip()
@@ -48,11 +47,31 @@ def _token() -> str:
             return token
     token = (
         ((data.get("providers") or {}).get("openai-codex") or {}).get("tokens") or {}
-    ).get("access_token") or ""
-    token = str(token).strip()
-    if not token:
-        raise RuntimeError("ChatGPT login is missing. Run hermes auth for openai-codex.")
-    return token
+    ).get("access_token") or data.get("access_token") or ""
+    return str(token).strip()
+
+
+def is_configured() -> bool:
+    """True when photo search has credentials to call the model."""
+    try:
+        return bool(OPENAI_API_KEY or _auth_file_token())
+    except Exception:
+        return False
+
+
+def _endpoint() -> tuple[str, dict[str, str]]:
+    headers = {"Content-Type": "application/json"}
+    if OPENAI_API_KEY:
+        headers["Authorization"] = f"Bearer {OPENAI_API_KEY}"
+        return OPENAI_URL, headers
+    token = _auth_file_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        return CODEX_URL, headers
+    raise RuntimeError(
+        "Photo search is not configured. Run python configure.py and add an "
+        "OpenAI API key (OPENAI_API_KEY)."
+    )
 
 
 def _jpeg_b64(data: bytes | None = None, path: Path | None = None) -> str:
@@ -113,10 +132,11 @@ def ask(prompt: str, image: bytes | None = None, path: Path | None = None) -> st
         "stream": True,
         "input": [{"role": "user", "content": content}],
     }
+    url, headers = _endpoint()
     req = urllib.request.Request(
-        CODEX_URL,
+        url,
         data=json.dumps(body).encode(),
-        headers=_headers(_token()),
+        headers=headers,
         method="POST",
     )
     try:
@@ -204,6 +224,9 @@ def start_background_index() -> None:
         if _index_started:
             return
         _index_started = True
+
+    if not is_configured():
+        return
 
     def loop() -> None:
         while True:

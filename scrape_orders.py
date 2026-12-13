@@ -21,11 +21,11 @@ Usage:
   py -3.12 scrape_orders.py --reset-db
 
 Pictures are saved under:
-  F:\\PROJECT STUFF\\ALIEXPRESS\\images\\orders\\<order_id>\\
+  <images dir>/orders/<order_id>/
 
 Env (optional):
   ALIEXPRESS_EMAIL / ALIEXPRESS_PASSWORD  — auto-fill only; CAPTCHA still manual
-  ALIEXPRESS_MEDIA_ROOT                   — default F:\\PROJECT STUFF\\ALIEXPRESS
+  ALIEXPRESS_MEDIA_ROOT                   — default ./data (images in ./data/images)
   ALIEXPRESS_SCRAPE_DELAY_MIN / MAX
   ALIEXPRESS_SCRAPE_PAGE_DELAY_MIN / MAX
 """
@@ -289,7 +289,7 @@ def download_item_image(
     product_id: str | None = None,
 ) -> tuple[str | None, str]:
     """
-    Download order-page image to F:\\PROJECT STUFF\\ALIEXPRESS\\images\\orders\\...
+    Download order-page image to <images dir>/orders/...
     Returns (local_path or None, status).
     """
     if not image_url:

@@ -1,15 +1,29 @@
 /** Fill missing refund amounts from the reverse-line detail API. Resume-safe. */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Database } from "bun:sqlite";
-import { loadConfig } from "/path/to/aliexpress-mcp/src/config.ts";
-import { createContext } from "/path/to/aliexpress-mcp/src/context.ts";
-import { MtopError } from "/path/to/aliexpress-mcp/src/core/errors.ts";
+
+// Location of the optional aliexpress-mcp checkout (set by "python configure.py").
+const appDir = dirname(new URL(import.meta.url).pathname);
+const mcpDir = resolve(process.env.ALIEXPRESS_MCP_DIR?.trim() || join(appDir, "aliexpress-mcp"));
+const mcpModule = (rel: string) => pathToFileURL(join(mcpDir, rel)).href;
+
+if (!existsSync(join(mcpDir, "src", "config.ts"))) {
+  console.error("aliexpress-mcp not found at " + mcpDir + ". Set ALIEXPRESS_MCP_DIR in .env (python configure.py).");
+  process.exit(1);
+}
+
+const { loadConfig } = await import(mcpModule("src/config.ts"));
+const { createContext } = await import(mcpModule("src/context.ts"));
+const { MtopError } = await import(mcpModule("src/core/errors.ts"));
 
 const API = "mtop.aliexpress.buyer.reverse.batch.reverselinerenderforbuyer";
-const cachePath = `${process.env.HOME}/.config/aliexpress-mcp/cache.db`;
+const cachePath =
+  process.env.ALIEXPRESS_MCP_CACHE?.trim() || join(homedir(), ".config", "aliexpress-mcp", "cache.db");
 const outPath =
-  process.env.REFUND_AMOUNT_OUT ??
-  "/mnt/HDD1/PROJECT/Aliexpress/data/mcp-export/refund-amounts.jsonl";
+  process.env.REFUND_AMOUNT_OUT?.trim() || join(appDir, "data", "mcp-export", "refund-amounts.jsonl");
 
 type Line = {
   reverse_order_line_id: string;
