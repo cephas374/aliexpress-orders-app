@@ -1,3 +1,3007 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover" />
+  <script>
+    (function () {
+      var ua = navigator.userAgent || '';
+      var dpr = window.devicePixelRatio || 1;
+      var short = Math.min(screen.width, screen.height);
+      var long = Math.max(screen.width, screen.height);
+      var fold = /SM-F956/i.test(ua) || (dpr >= 2.4 && dpr <= 3.2 && short >= 680 && short <= 860 && long >= 760 && long <= 980);
+      if (fold) document.documentElement.classList.add('is-fold6');
+    })();
+  </script>
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0f1419" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>AliExpress Orders</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --panel2: #243044;
+      --border: #2f3f56;
+      --text: #e7eef8;
+      --muted: #93a4b8;
+      --accent: #3b82f6;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --chip: #334155;
+      --shadow: 0 10px 30px rgba(0,0,0,.35);
+      --radius: 14px;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+      --touch: 44px;
+      --appbar-h: 52px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      height: 100dvh;
+      margin: 0;
+      overflow: hidden; /* app shell scrolls inside panels only */
+    }
+    body {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #1e3a5f 0%, transparent 50%),
+                  radial-gradient(900px 500px at 100% 0%, #163226 0%, transparent 45%),
+                  var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      padding:
+        var(--safe-t)
+        var(--safe-r)
+        var(--safe-b)
+        var(--safe-l);
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+      touch-action: pan-x pan-y pinch-zoom;
+    }
+    header.appbar {
+      flex: 0 0 auto;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+      background: rgba(15,20,25,.92);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 12px;
+      display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      min-height: var(--appbar-h);
+    }
+    header h1 { font-size: 1rem; margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    header h1 span.badge {
+      font-size: .7rem; color: var(--muted); font-weight: 600;
+      border: 1px solid var(--border); padding: 2px 7px; border-radius: 999px;
+    }
+    .appbar-actions {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      margin-left: auto;
+    }
+    .stats { display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: .78rem; }
+    .stats b { color: var(--text); }
+    .ae-img-matches {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+      padding: 10px 12px 4px;
+    }
+    .ae-img-match {
+      background: rgba(15,20,25,.55); border: 1px solid var(--border);
+      border-radius: 10px; overflow: hidden; cursor: pointer;
+    }
+    .ae-img-match img { width: 100%; height: 110px; object-fit: cover; background: #0b1016; display: block; }
+    .ae-img-match .body { padding: 8px 10px; font-size: .76rem; }
+    .ae-img-match .pct { color: #bbf7d0; font-weight: 700; }
+    .cam-modal {
+      display: none; position: fixed; inset: 0; z-index: 80;
+      background: rgba(0,0,0,.82); align-items: center; justify-content: center;
+      flex-direction: column; padding: 16px; gap: 10px;
+    }
+    .cam-modal.open { display: flex; }
+    .cam-modal video {
+      width: min(92vw, 720px); max-height: min(62vh, 520px);
+      background: #000; border-radius: 12px; border: 1px solid var(--border);
+    }
+    .filters-toggle {
+      display: none;
+      min-height: var(--touch);
+      min-width: var(--touch);
+      padding: 8px 12px;
+      font-weight: 600;
+    }
+    .filters-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,.55);
+      z-index: 35;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      cursor: pointer;
+    }
+    .filters-backdrop.open { display: block; }
+    .filters-head {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .filters-head h2 { margin: 0; }
+    .filters-title-desktop { margin: 0 0 6px; font-size: .88rem; }
+    .filters-stats-mobile {
+      display: none;
+      margin: 0 0 10px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(0,0,0,.2);
+      font-size: .72rem;
+      gap: 6px;
+    }
+    .filters-close {
+      min-height: var(--touch);
+      padding: 8px 14px;
+      font-weight: 600;
+    }
+    main {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      /* Compact left rail so full Filters + sync fit on screen */
+      grid-template-columns: 280px minmax(0, 1fr);
+      gap: 12px;
+      padding: 10px 12px 12px;
+      max-width: 100%;
+      width: 100%;
+      margin: 0 auto;
+      align-items: stretch;
+    }
+    @media (max-width: 1100px) {
+      main { grid-template-columns: 250px minmax(0, 1fr); }
+    }
+    /* Fold main is touch and about 708–823px; a mouse PC window is not. */
+    @media (max-width: 900px) and (min-width: 701px) and (pointer: fine) {
+      main { grid-template-columns: 230px minmax(0, 1fr); gap: 8px; padding: 8px; }
+    }
+    .panel {
+      background: linear-gradient(180deg, rgba(36,48,68,.95), rgba(26,35,50,.95));
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      min-width: 0;
+    }
+    .filters {
+      padding: 10px 12px 12px;
+      height: 100%;
+      max-height: 100%;
+      overflow-x: hidden;
+      overflow-y: auto; /* only if viewport is very short */
+      width: 100%;
+      font-size: .86rem;
+    }
+    .filters h2 { margin: 0 0 6px; font-size: .88rem; }
+    .filters hr.sep { margin: 10px 0; }
+    .filters .hint {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      font-size: .68rem;
+      margin: 4px 0 0;
+      line-height: 1.3;
+    }
+    label { display: block; font-size: .72rem; color: var(--muted); margin: 6px 0 3px; }
+    input, select, button, textarea { font: inherit; }
+    input[type="text"], input[type="date"], input[type="month"], select, textarea {
+      width: 100%;
+      max-width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      outline: none;
+      font-size: .82rem;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    /* Compact 2-up sync buttons to keep left column short */
+    .filters .sync-btns .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .filters .sync-btns .btn-row.single {
+      grid-template-columns: 1fr;
+    }
+    .filters .sync-btns .btn-row button,
+    .filters > .btn-row button {
+      width: 100%;
+      white-space: normal;
+      line-height: 1.2;
+      text-align: center;
+      padding: 6px 8px;
+      font-size: .74rem;
+    }
+    .filters > .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .filters #actionLog {
+      max-height: 72px;
+      overflow: auto;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      white-space: pre-wrap;
+      font-size: .65rem !important;
+      margin-top: 4px !important;
+      padding: 6px !important;
+    }
+    .filters .action-status-box {
+      margin-top: 6px;
+      padding: 6px 8px;
+      font-size: .75rem;
+      min-height: 0;
+    }
+    /* Right panel: frozen chrome + scrollable list/cards */
+    .content-panel {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      max-height: 100%;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .content-chrome {
+      flex: 0 0 auto;
+      z-index: 12;
+      background: linear-gradient(180deg, rgba(36,48,68,.99), rgba(26,35,50,.98));
+      border-bottom: 1px solid var(--border);
+    }
+    .content-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .content-footer {
+      flex: 0 0 auto;
+      border-top: 1px solid var(--border);
+      background: rgba(15,20,25,.55);
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--panel2);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: #2563eb; }
+    button.good { background: #15803d; border-color: #166534; }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .tabs {
+      display: flex; gap: 4px; padding: 8px 10px 6px; flex-wrap: wrap;
+      background: transparent;
+      border-bottom: 1px solid var(--border);
+    }
+    .tabs button { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 6px 10px; font-size: .82rem; }
+    .tabs button.active { color: var(--text); border-color: var(--border); background: var(--panel2); }
+    .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .toolbar {
+      display: flex; gap: 8px; align-items: center; justify-content: space-between;
+      padding: 8px 10px; flex-wrap: wrap;
+    }
+    .toolbar .left, .toolbar .right { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .pager-bar {
+      display: flex; gap: 10px; align-items: center; justify-content: center;
+      padding: 8px 10px; flex-wrap: wrap;
+    }
+    .pager-bar button.arrow {
+      min-width: 44px; font-size: 1.1rem; font-weight: 700;
+    }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .content { padding: 12px; }
+    .money-input {
+      width: 100px; max-width: 120px;
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 8px;
+    }
+    .edited-flag { color: var(--warn); font-size: .72rem; margin-left: 6px; }
+    .label-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      align-items: start;
+    }
+    .label-block {
+      margin: 0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px;
+      background: rgba(15,20,25,.4);
+    }
+    .label-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .label-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .label-actions button { flex: 1; }
+    @media (max-width: 700px) {
+      .label-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .label-editor h3 { margin: 0 0 8px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .label-editor h3 label { font-size: .8rem; font-weight: 500; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+    .label-editor.gated:not(.show-save) [data-save-label],
+    .label-editor.gated:not(.show-delete) [data-delete-label] { display: none; }
+    .label-editor.gated:not(.show-save):not(.show-delete) .label-actions { display: none; }
+    .mobile-only { display: none; }
+    .pkg-filters { display: flex; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
+    .pkg-filters button.active { border-color: var(--accent); color: var(--text); }
+    .pkg-timeline td { background: rgba(15,20,25,.45); font-size: .8rem; }
+    .pkg-timeline li { margin: 0 0 6px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+    @media (min-width: 901px), (min-width: 701px) and (pointer: fine) {
+      .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    }
+    .card {
+      background: rgba(15,20,25,.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex; flex-direction: column;
+      min-height: 100%;
+    }
+    .card.selected { outline: 2px solid var(--accent); }
+    .thumb {
+      aspect-ratio: 1.4 / 1;
+      background: #0b1016 center/cover no-repeat;
+      border-bottom: 1px solid var(--border);
+      position: relative;
+      min-height: 120px;
+    }
+    .thumb.thumb-select {
+      cursor: pointer;
+    }
+    .thumb.thumb-select:hover {
+      filter: brightness(1.08);
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    .thumb.thumb-select::after {
+      content: 'click to select';
+      position: absolute; left: 6px; bottom: 6px;
+      font-size: .65rem; color: #e7eef8;
+      background: rgba(0,0,0,.55); border: 1px solid var(--border);
+      border-radius: 999px; padding: 2px 7px;
+      opacity: 0; transition: opacity .12s;
+      pointer-events: none;
+    }
+    .thumb.thumb-select:hover::after { opacity: 1; }
+    .item-list-row.selected-row .thumb.thumb-select::after,
+    .card.selected .thumb.thumb-select::after {
+      content: 'selected';
+      opacity: 1;
+      background: rgba(37,99,235,.85);
+      border-color: #2563eb;
+    }
+    .thumb .placeholder {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      color: var(--muted); font-size: .85rem;
+    }
+    .card-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .title { font-size: .9rem; line-height: 1.3; max-height: 2.6em; overflow: hidden; font-weight: 600; }
+    .meta { font-size: .78rem; color: var(--muted); display: grid; gap: 3px; }
+    .meta a { color: #93c5fd; text-decoration: none; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      font-size: .72rem; background: var(--chip); color: #dbeafe;
+      padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
+    }
+    .chip.warn { background: #422006; color: #fde68a; }
+    .chip.good { background: #052e1a; color: #bbf7d0; }
+    .chip.user { background: #1e1b4b; color: #c7d2fe; }
+    .card-actions { display: flex; gap: 6px; align-items: center; margin-top: auto; flex-wrap: wrap; }
+    .card-actions select, .card-actions input[type="text"] { flex: 1; min-width: 110px; }
+    .card-actions input[type="checkbox"] { width: 16px; height: 16px; }
+    table.data { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    table.data th, table.data td {
+      border-bottom: 1px solid var(--border);
+      padding: 10px 8px; text-align: left; vertical-align: top;
+    }
+    table.data th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+    table.data tr:hover td { background: rgba(59,130,246,.08); }
+    table.data tr.clickable { cursor: pointer; }
+    .pager { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 14px; }
+    .toast {
+      position: fixed;
+      right: max(12px, var(--safe-r));
+      bottom: max(12px, var(--safe-b));
+      left: auto;
+      z-index: 50;
+      background: #052e1a; border: 1px solid #166534; color: #bbf7d0;
+      padding: 12px 16px; border-radius: 10px; display: none;
+      box-shadow: var(--shadow); max-width: min(420px, calc(100vw - 24px));
+      font-size: .9rem; line-height: 1.35; white-space: pre-wrap;
+    }
+    .lbl-short { display: none; }
+    .toast.warn { background: #422006; border-color: #ca8a04; color: #fde68a; }
+    .toast.err { background: #450a0a; border-color: #991b1b; color: #fecaca; }
+    .action-status-box {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: .85rem;
+      line-height: 1.35;
+      background: rgba(0,0,0,.22);
+      color: var(--text);
+      min-height: 2.4em;
+    }
+    .action-status-box.running {
+      border-color: #ca8a04;
+      background: #422006;
+      color: #fde68a;
+    }
+    .action-status-box.ok {
+      border-color: #166534;
+      background: #052e1a;
+      color: #bbf7d0;
+    }
+    .action-status-box.err {
+      border-color: #991b1b;
+      background: #450a0a;
+      color: #fecaca;
+    }
+    .sync-btns button:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 40;
+      display: none; align-items: center; justify-content: center;
+      padding: max(12px, var(--safe-t)) max(12px, var(--safe-r)) max(12px, var(--safe-b)) max(12px, var(--safe-l));
+    }
+    .modal {
+      width: min(1000px, 100%);
+      max-height: min(92vh, 92dvh);
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; box-shadow: var(--shadow);
+    }
+    .modal header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 14px 16px; border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; background: var(--panel); z-index: 1;
+    }
+    .modal .body { padding: 16px; }
+    .order-items { display: grid; gap: 10px; }
+    .order-item {
+      display: grid; grid-template-columns: 84px 1fr; gap: 12px;
+      border: 1px solid var(--border); border-radius: 12px; padding: 10px;
+      background: rgba(0,0,0,.15);
+    }
+    .order-item img {
+      width: 84px; height: 84px; object-fit: cover; border-radius: 8px; background: #000;
+    }
+    .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+    .charts { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+    @media (max-width: 1100px) { .charts { grid-template-columns: 1fr; } }
+    .period-dual { display: flex; flex-direction: column; gap: 18px; }
+    .period-section {
+      background: rgba(15,20,25,.35);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .period-section > h3 {
+      margin: 0 0 12px;
+      font-size: 1.05rem;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .period-section > h3 .muted { font-weight: 500; font-size: .85rem; }
+    .chart-box {
+      background: rgba(15,20,25,.45);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      min-height: 300px;
+    }
+    .chart-box h3 { margin: 0 0 10px; font-size: .95rem; }
+    .chart-wrap { position: relative; height: 280px; }
+    .chart-wrap.tall { height: 300px; }
+    .hint { font-size: .75rem; color: var(--muted); margin-top: 6px; }
+    hr.sep { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+    .split { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .group-head {
+      display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .inline-edit { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+    .inline-edit input { flex: 1; min-width: 140px; }
+    .item-detail {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .stat-panel {
+      background: rgba(15,20,25,.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    /* Detail header: left = picture + category, right = stats */
+    .stat-top {
+      display: grid;
+      grid-template-columns: minmax(240px, 340px) minmax(180px, 240px) minmax(280px, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1100px) {
+      .stat-top { grid-template-columns: 1fr; }
+    }
+    .stat-left {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+    @media (max-width: 520px) {
+      .stat-left { grid-template-columns: 1fr; }
+    }
+    .stat-panel .hero-img {
+      width: 100%;
+      aspect-ratio: 1;
+      border-radius: 10px;
+      background: #0b1016 center/cover no-repeat;
+      border: 1px solid var(--border);
+    }
+    .group-pictures { margin: 12px 0 4px; }
+    .group-pictures h3 { margin: 0 0 8px; font-size: .92rem; }
+    .group-picture-row {
+      display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px;
+    }
+    .group-picture {
+      flex: 0 0 148px; border: 1px solid var(--border); border-radius: 10px;
+      background: rgba(15,20,25,.55); overflow: hidden;
+    }
+    .group-picture img { width: 100%; height: 110px; object-fit: cover; background: #0b1016; display: block; }
+    .group-picture .body { padding: 7px 8px; font-size: .72rem; }
+    .group-picture .unmerge { margin-top: 6px; width: 100%; }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 8px;
+    }
+    .stat-grid.detail-stats {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: repeat(4, auto);
+    }
+    .item-fields-save { grid-column: 1 / 3; justify-self: start; }
+    .hint.item-fields-save { margin: -8px 0 0; }
+    @media (max-width: 1100px) {
+      .item-fields-save, .hint.item-fields-save { grid-column: auto; }
+    }
+    .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .tag-chip {
+      display: inline-flex; align-items: center; gap: 4px;
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 2px 8px; font-size: .78rem; background: rgba(15,20,25,.55);
+    }
+    .tag-chip button {
+      border: none; background: transparent; color: var(--muted);
+      padding: 0 2px; cursor: pointer; font-size: .9rem;
+    }
+    .tag-suggest { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+    .tag-suggest button { font-size: .72rem; padding: 2px 8px; }
+    /* Sub-views on first tab: cards vs list */
+    .view-toggle {
+      display: inline-flex; gap: 4px; margin-left: 8px;
+      border: 1px solid var(--border); border-radius: 10px; padding: 2px;
+      background: rgba(0,0,0,.2);
+    }
+    .view-toggle button {
+      padding: 6px 10px; border: none; border-radius: 8px;
+      background: transparent; color: var(--muted); font-size: .82rem;
+    }
+    .view-toggle button.active {
+      background: var(--panel2); color: var(--text);
+    }
+    .item-list { display: flex; flex-direction: column; gap: 8px; }
+    .item-list-toolbar {
+      display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+      margin-bottom: 10px; padding: 8px 10px;
+      background: rgba(0,0,0,.18); border: 1px solid var(--border); border-radius: 10px;
+    }
+    .item-list-toolbar label {
+      display: flex; gap: 8px; align-items: center; margin: 0;
+      font-size: .85rem; color: var(--text); cursor: pointer;
+    }
+    .item-list-row {
+      display: grid;
+      /* check | Open+Search | thumb | meta | stats */
+      grid-template-columns: 36px auto 88px minmax(0, 1.1fr) minmax(240px, 1.4fr);
+      gap: 12px;
+      align-items: center;
+      background: rgba(15,20,25,.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+    }
+    .row-open-btns {
+      display: flex; flex-direction: column; gap: 6px; align-items: stretch;
+    }
+    .row-open-btns button { white-space: nowrap; }
+    .item-list-row.no-check {
+      grid-template-columns: auto 88px minmax(0, 1.1fr) minmax(260px, 1.5fr);
+    }
+    .item-list-row > .open-group {
+      white-space: nowrap;
+      align-self: center;
+    }
+    .add-cat-top {
+      display: flex; gap: 4px; align-items: center; flex-wrap: wrap;
+    }
+    .add-cat-top input {
+      width: 118px; margin: 0; padding: 5px 7px;
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      font: inherit; font-size: .78rem;
+    }
+    .add-cat-top button {
+      padding: 5px 8px; font-size: .75rem; white-space: nowrap;
+    }
+    .toolbar-add-group {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    }
+    .item-list-row .thumb {
+      width: 88px; height: 88px; min-height: 88px;
+      aspect-ratio: 1; border-radius: 10px; border-bottom: none;
+    }
+    .item-list-row .meta { font-size: .8rem; }
+    .item-list-row .right-col {
+      display: flex; flex-direction: column; gap: 6px;
+      min-width: 0;
+    }
+    .item-list-row .mini-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+      gap: 6px;
+    }
+    .item-list-row .mini-stats .stat-card {
+      padding: 8px;
+    }
+    .item-list-row .mini-stats .stat-card .value {
+      font-size: .95rem;
+    }
+    .item-list-row .cat-edit-row {
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .item-list-row .cat-edit-row select {
+      width: 100%;
+    }
+    .item-list-row.selected-row {
+      outline: 2px solid var(--accent);
+    }
+    .item-nav {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    }
+    .item-nav button.arrow { min-width: 40px; }
+    .bulk-cat-host {
+      display: none;
+      padding: 8px 12px 10px;
+      border-top: 1px solid var(--border);
+      background: rgba(15, 20, 25, 0.72);
+    }
+    .bulk-cat-host.visible { display: block; }
+    .bulk-cat-bar {
+      display: flex; gap: 10px; align-items: end; flex-wrap: wrap;
+      width: 100%;
+    }
+    .bulk-cat-bar > div { min-width: 140px; flex: 1; }
+    .bulk-cat-bar label {
+      display: block; font-size: .72rem; color: var(--muted); margin: 0 0 4px;
+    }
+    .bulk-cat-toolbar {
+      display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    }
+    .bulk-cat-toolbar .sel-meta {
+      display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+      font-size: .85rem; color: var(--text);
+    }
+    .bulk-cat-toolbar .sel-meta label {
+      display: flex; gap: 8px; align-items: center; margin: 0;
+      cursor: pointer; color: var(--text); font-size: .85rem;
+    }
+    @media (max-width: 900px) {
+      .item-list-row {
+        grid-template-columns: 36px auto 72px 1fr;
+      }
+      .item-list-row.no-check {
+        grid-template-columns: auto 72px 1fr;
+      }
+      .item-list-row .right-col { grid-column: 1 / -1; }
+    }
+    .stat-card {
+      background: rgba(0,0,0,.2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .stat-card .label {
+      font-size: .72rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .stat-card .value {
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+    .stat-card.wide { grid-column: 1 / -1; }
+    .orders-panel {
+      background: rgba(15,20,25,.35);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .orders-panel h3 {
+      margin: 0;
+      padding: 12px 14px;
+      font-size: .95rem;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0,0,0,.15);
+    }
+
+    /* Phone, Fold 6 cover, and Fold 6 inner screen (about 708×823). Not a PC window. */
+    @media (max-width: 700px), (max-device-width: 900px) and (pointer: coarse) {
+      :root { --touch: 34px; --appbar-h: 40px; --radius: 10px; }
+      header.appbar { padding: 4px 8px; gap: 6px; min-height: 40px; }
+      header h1 { font-size: .85rem; gap: 6px; }
+      header h1 span.badge { font-size: .6rem; padding: 1px 5px; }
+      .filters-toggle {
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 4px 9px; font-size: .76rem; min-height: 30px; min-width: 0;
+      }
+      .filters-head { display: flex; margin-bottom: 4px; }
+      .filters-head h2 { font-size: .85rem; }
+      .filters-close { min-height: 30px; padding: 4px 10px; font-size: .78rem; }
+      .filters-title-desktop { display: none; }
+      .appbar-actions .stats { display: none; }
+      .filters-stats-mobile { display: flex; margin: 0 0 6px; padding: 5px; font-size: .64rem; gap: 4px; }
+      main {
+        grid-template-columns: 1fr;
+        gap: 0;
+        padding: 0;
+      }
+      .filters {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(300px, 86vw);
+        max-width: 100%;
+        height: 100%;
+        max-height: 100dvh;
+        z-index: 40;
+        border-radius: 0;
+        border-left: none;
+        border-top: none;
+        border-bottom: none;
+        transform: translateX(-105%);
+        transition: transform .22s ease;
+        padding:
+          max(8px, var(--safe-t))
+          10px
+          max(10px, var(--safe-b))
+          max(10px, var(--safe-l));
+        box-shadow: var(--shadow);
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .filters.open { transform: translateX(0); }
+      body.filters-open { overflow: hidden; }
+      .filters h2 { font-size: .82rem; margin: 0 0 4px; }
+      .filters label { font-size: .68rem; margin: 5px 0 2px; }
+      .hint { font-size: .64rem; }
+      .content-panel {
+        border-radius: 0;
+        border-left: none;
+        border-right: none;
+        min-height: 0;
+        height: 100%;
+      }
+      .content-chrome { position: sticky; top: 0; }
+      .tabs {
+        gap: 2px;
+        padding: 4px 6px 3px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+      }
+      .tabs::-webkit-scrollbar { display: none; }
+      .tabs button {
+        flex: 0 0 auto;
+        min-height: 30px;
+        padding: 4px 8px;
+        font-size: .72rem;
+        white-space: nowrap;
+      }
+      .lbl-full { display: none; }
+      .lbl-short { display: inline; }
+      .toolbar { padding: 4px 8px; gap: 4px; }
+      .toolbar .right {
+        width: 100%;
+        justify-content: space-between;
+      }
+      .toolbar-add-group {
+        width: 100%;
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .add-cat-top {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr auto;
+      }
+      .add-cat-top input { width: 100%; min-height: 32px; font-size: 16px; padding: 6px 8px; }
+      .add-cat-top button { min-height: 32px; padding: 4px 8px; font-size: .76rem; }
+      .content { padding: 8px 6px; }
+      .tabs button.mobile-only { display: inline-flex; }
+      .grid {
+        grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+        gap: 6px;
+      }
+      .photo-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .photo-tile {
+        display: block;
+        width: 100%;
+        padding: 0;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+        background: rgba(15,20,25,.55);
+        text-align: left;
+        color: var(--text);
+      }
+      .photo-tile img {
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: cover;
+        display: block;
+        background: #0b1016;
+      }
+      .photo-tile .cap { padding: 5px 6px 6px; font-size: .68rem; line-height: 1.3; }
+      .photo-tile .cap b { color: var(--text); }
+      .thumb { min-height: 0; aspect-ratio: 1; }
+      .thumb.thumb-select::after { display: none; }
+      .card-body { padding: 5px 6px 6px; }
+      .card .title { font-size: .68rem; -webkit-line-clamp: 2; }
+      .card-body { padding: 5px 6px 6px; }
+      .title { font-size: .72rem; }
+      .meta { font-size: .7rem; }
+      .chip { font-size: .62rem; padding: 1px 6px; }
+      button, .tabs button, .pager-bar button {
+        min-height: 32px;
+        padding: 4px 8px;
+        font-size: .78rem;
+      }
+      .pager-bar button.arrow {
+        min-width: 32px;
+        min-height: 32px;
+      }
+      .content-footer .hint { display: none; }
+      .filters .sync-btns .btn-row button,
+      .filters > .btn-row button {
+        min-height: 32px;
+        font-size: .74rem;
+        padding: 6px 7px;
+      }
+      input[type="text"], input[type="date"], input[type="month"], select, textarea {
+        min-height: 32px;
+        font-size: 16px;
+        padding: 6px 8px;
+      }
+      .filters input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+      }
+      .toast {
+        left: max(8px, var(--safe-l));
+        right: max(8px, var(--safe-r));
+        max-width: none;
+        bottom: max(8px, var(--safe-b));
+        padding: 8px 10px;
+        font-size: .78rem;
+      }
+      .charts { grid-template-columns: 1fr; }
+      .chart-wrap, .chart-wrap.tall { height: 170px; }
+      .chart-box { min-height: 0; padding: 8px; }
+      .stat-top, .stat-left { grid-template-columns: 1fr; }
+      .stat-grid, .stat-grid.detail-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .stat-panel { padding: 10px; }
+      .group-head, .item-nav { flex-wrap: wrap; gap: 8px; }
+      .inline-edit { flex-direction: column; align-items: stretch; }
+      .inline-edit select, .inline-edit input, .inline-edit button { width: 100%; }
+      .tag-list { gap: 8px; }
+      .tag-chip { min-height: 32px; }
+      .group-picture { flex-basis: 132px; }
+      .orders-panel { overflow: visible; }
+      .orders-panel table.data {
+        min-width: 0;
+        display: block;
+      }
+      .orders-panel table.data thead { display: none; }
+      .orders-panel table.data tbody,
+      .orders-panel table.data tr { display: block; }
+      .orders-panel table.data tr {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        margin: 0 0 8px;
+        padding: 8px;
+        background: rgba(15,20,25,.35);
+      }
+      .orders-panel table.data td {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 3px 0;
+        border: none;
+        text-align: right;
+      }
+      .orders-panel table.data td:first-child {
+        display: block;
+        text-align: left;
+        padding-bottom: 6px;
+      }
+      .orders-panel table.data td:first-child img { width: 72px; height: 72px; }
+      .orders-panel table.data td[data-label]:not([data-label=""])::before {
+        content: attr(data-label);
+        color: var(--muted);
+        font-size: .68rem;
+        text-align: left;
+      }
+      #editCatToggleWrap, #editPurposeToggleWrap {
+        font-size: .72rem;
+        min-height: 32px;
+      }
+      .toolbar .right { gap: 6px; }
+      .stat-card { padding: 8px; }
+      .stat-card .value { font-size: .95rem; }
+      .item-list-row,
+      .item-list-row.no-check {
+        grid-template-columns: auto 52px 1fr;
+        gap: 6px;
+        padding: 6px;
+      }
+      .item-list-row .thumb {
+        width: 52px; height: 52px; min-height: 52px;
+      }
+      .item-list-row .right-col { grid-column: 1 / -1; }
+      .order-item { grid-template-columns: 52px 1fr; gap: 6px; }
+      .order-item img { width: 52px; height: 52px; }
+      .content-scroll {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      table.data {
+        font-size: .7rem;
+        min-width: 480px;
+      }
+      table.data th, table.data td {
+        padding: 6px 5px;
+      }
+      .money-input { width: 72px; max-width: 36vw; min-height: 32px; font-size: 16px; }
+      .modal { border-radius: 10px 10px 0 0; max-height: 94dvh; width: 100%; }
+      .period-section > h3 { font-size: .85rem; flex-direction: column; align-items: flex-start; }
+      .ae-img-matches { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; padding: 6px 8px 2px; }
+      .ae-img-match img { height: 80px; }
+      .ae-img-match .body { padding: 5px 7px; font-size: .68rem; }
+      .editCatToggleWrap, #editCatToggleWrap { font-size: .72rem; }
+    }
+
+    /* Fold cover / very narrow phones */
+    @media (max-width: 420px) {
+      header.appbar { padding: 3px 6px; gap: 4px; }
+      header h1 { font-size: .8rem; }
+      .filters-toggle { padding: 4px 8px; font-size: .72rem; }
+      .tabs button { padding: 3px 7px; font-size: .68rem; min-height: 28px; }
+      .item-list-row,
+      .item-list-row.no-check {
+        grid-template-columns: auto 1fr;
+      }
+      .item-list-row .thumb { width: 52px; height: 52px; min-height: 52px; aspect-ratio: 1; grid-column: auto; }
+      .stat-grid, .stat-grid.detail-stats { grid-template-columns: 1fr 1fr; gap: 4px; }
+      .stat-card .value { font-size: .85rem; }
+    }
+
+    /* Short desktop window only. Fold 6 uses the mobile layout above. */
+    @media (min-width: 701px) and (max-width: 980px) and (max-height: 980px) and (pointer: fine) {
+      main {
+        grid-template-columns: minmax(220px, 26vw) minmax(0, 1fr);
+        gap: 8px;
+        padding: 8px;
+      }
+      .filters { padding: 8px 10px; }
+      .tabs button { padding: 6px 8px; font-size: .78rem; }
+      .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    }
+
+    /* Touch devices: larger hit targets, no hover reliance */
+    @media (hover: none) and (pointer: coarse) {
+      button, .tabs button, a {
+        -webkit-tap-highlight-color: rgba(59,130,246,.25);
+      }
+      table.data tr.clickable:active td {
+        background: rgba(59,130,246,.14);
+      }
+      .card:active { outline: 1px solid var(--accent); }
+    }
+
+    /* Prefer reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      .filters { transition: none; }
+    }
+    /* Fold 6 inner screen, even if the browser does not report a coarse pointer. */
+    html.is-fold6 main { grid-template-columns: 1fr; gap: 0; padding: 0; }
+    html.is-fold6 .filters-toggle { display: inline-flex; }
+    html.is-fold6 .filters-title-desktop { display: none; }
+    html.is-fold6 .filters-head { display: flex; }
+    html.is-fold6 .appbar-actions .stats { display: none; }
+    html.is-fold6 .filters-stats-mobile { display: flex; }
+    html.is-fold6 .filters {
+      position: fixed; top: 0; left: 0; bottom: 0;
+      width: min(300px, 86vw); height: 100%; max-height: 100dvh; z-index: 40;
+      transform: translateX(-105%); border-radius: 0;
+    }
+    html.is-fold6 .filters.open { transform: translateX(0); }
+    html.is-fold6 .tabs button.mobile-only { display: inline-flex; }
+    html.is-fold6 .lbl-full { display: none; }
+    html.is-fold6 .lbl-short { display: inline; }
+    html.is-fold6 .grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+    html.is-fold6 .photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    @media (min-width: 600px) {
+      html.is-fold6 .photo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    html.is-fold6 .stat-top, html.is-fold6 .stat-left { grid-template-columns: 1fr; }
+    html.is-fold6 .stat-grid, html.is-fold6 .stat-grid.detail-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  </style>
+</head>
+<body id="app">
+  <header class="appbar" id="appHeader">
+    <h1 id="appTitle">AliExpress Orders <span class="badge" id="dbBadge">loading…</span></h1>
+    <div class="appbar-actions" id="appbarActions">
+      <button type="button" class="filters-toggle primary" id="filtersToggle" aria-expanded="false" aria-controls="filtersPanel">Filters</button>
+      <div class="stats" id="statsBar"></div>
+    </div>
+  </header>
+
+  <button type="button" class="filters-backdrop" id="filtersBackdrop" aria-label="Close filters" tabindex="-1"></button>
+
+  <main id="appMain">
+    <aside class="panel filters" id="filtersPanel" aria-label="Filters and sync">
+      <div class="filters-head" id="filtersHead">
+        <h2 id="filtersHeadTitle">Filters</h2>
+        <button type="button" class="filters-close good" id="filtersClose">Done</button>
+      </div>
+      <h2 class="filters-title-desktop" id="filtersDesktopTitle">Filters</h2>
+      <div class="stats filters-stats-mobile" id="statsBarMobile" aria-hidden="true"></div>
+      <label id="labelSearch">Search</label>
+      <input type="text" id="q" placeholder="title, rename, order id, store…" />
+      <label id="labelPhoto">Find by photo</label>
+      <div class="btn-row" id="photoButtons" style="margin-top:0">
+        <button type="button" class="good" id="aeImgCamBtn" title="Photograph the real item and match order pictures">Camera</button>
+        <button type="button" id="aeImgFileBtn" title="Upload a photo of the real item">Upload photo</button>
+      </div>
+      <input type="file" id="aeImgFile" accept="image/*,.heic,.heif,image/heic,image/heif" style="display:none" />
+      <input type="file" id="aeImgCamFile" accept="image/*,.heic,.heif,image/heic,image/heif" capture="environment" style="display:none" />
+      <p class="hint" id="aeImgSearchStatus" style="margin-top:4px">Camera and upload both ask your ChatGPT login to find similar order photos. Descriptions are built in the background.</p>
+
+      <label id="labelCategory">Category</label>
+      <select id="category"><option value="">All categories</option></select>
+
+      <label id="labelPurpose">Main Purpose</label>
+      <select id="main_purpose"><option value="">All purposes</option></select>
+
+      <label id="labelStatus">Status</label>
+      <select id="status"><option value="">All statuses</option></select>
+
+      <div class="row2" id="dateRow">
+        <div id="dateFromWrap">
+          <label id="labelDateFrom">Date from</label>
+          <input type="date" id="date_from" />
+        </div>
+        <div id="dateToWrap">
+          <label id="labelDateTo">Date to</label>
+          <input type="date" id="date_to" />
+        </div>
+      </div>
+
+      <!-- Month/Year tab always shows both month + year charts -->
+      <select id="grain" style="display:none" aria-hidden="true">
+        <option value="month" selected>Month</option>
+        <option value="year">Year</option>
+      </select>
+
+      <label id="labelSort">Sort</label>
+      <select id="sort">
+        <option value="date_desc" selected>Last purchase (newest)</option>
+        <option value="date_asc">Last purchase (oldest)</option>
+        <option value="name_asc">Name A–Z</option>
+        <option value="name_desc">Name Z–A</option>
+        <option value="image">Image</option>
+        <option value="count_desc">Count (high)</option>
+        <option value="count_asc">Count (low)</option>
+        <option value="spend_desc">Spend (high)</option>
+        <option value="spend_asc">Spend (low)</option>
+        <option value="total_desc">Order total (high)</option>
+        <option value="items_desc">Most items</option>
+        <option value="refund_desc">Refund (high)</option>
+        <option value="price_desc">Unit price (high)</option>
+        <option value="title_asc">Title A–Z</option>
+        <option value="category_asc">Category</option>
+      </select>
+
+      <label id="labelUncategorized" style="display:flex; gap:8px; align-items:center; margin-top:12px;">
+        <input type="checkbox" id="uncategorized" />
+        Only Unknown / Other
+      </label>
+      <label id="labelHasRefund" style="display:flex; gap:8px; align-items:center;">
+        <input type="checkbox" id="has_refund" />
+        Only with refunds
+      </label>
+
+      <div class="btn-row" id="filterActions">
+        <button class="primary" id="applyBtn">Apply</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+    </aside>
+
+    <section class="panel content-panel" id="contentPanel">
+      <div class="content-chrome" id="contentChrome">
+        <div class="tabs" id="tabs">
+          <button class="active" id="tabByItem" data-view="by-item"><span class="lbl-full" id="tabByItemFull">By Item (name+image)</span><span class="lbl-short" id="tabByItemShort">Items</span></button>
+          <button id="tabPhotos" class="mobile-only" data-view="photos"><span class="lbl-full" id="tabPhotosFull">Phone</span><span class="lbl-short" id="tabPhotosShort">Phone</span></button>
+          <button id="tabByOrder" data-view="by-order"><span class="lbl-full" id="tabByOrderFull">By Order ID</span><span class="lbl-short" id="tabByOrderShort">Orders</span></button>
+          <button id="tabByPeriod" data-view="by-period"><span class="lbl-full" id="tabByPeriodFull">By Month / Year</span><span class="lbl-short" id="tabByPeriodShort">Period</span></button>
+          <button id="tabByCategory" data-view="by-category"><span class="lbl-full" id="tabByCategoryFull">By Category</span><span class="lbl-short" id="tabByCategoryShort">Cats</span></button>
+          <button id="tabRefunds" data-view="refunds"><span class="lbl-full" id="tabRefundsFull">Refunds</span><span class="lbl-short" id="tabRefundsShort">Refunds</span></button>
+          <button id="tabPackages" data-view="packages"><span class="lbl-full" id="tabPackagesFull">Packages</span><span class="lbl-short" id="tabPackagesShort">Pkgs</span></button>
+          <button id="tabItems" data-view="items"><span class="lbl-full" id="tabItemsFull">All Items</span><span class="lbl-short" id="tabItemsShort">All</span></button>
+          <button id="tabLabels" data-view="labels"><span class="lbl-full" id="tabLabelsFull">Categories</span><span class="lbl-short" id="tabLabelsShort">Cats+</span></button>
+          <button id="tabPurposes" data-view="purposes"><span class="lbl-full" id="tabPurposesFull">Main purpose</span><span class="lbl-short" id="tabPurposesShort">Purpose</span></button>
+          <button id="tabSync" data-view="sync"><span class="lbl-full" id="tabSyncFull">Sync</span><span class="lbl-short" id="tabSyncShort">Sync</span></button>
+        </div>
+        <div class="toolbar" id="listToolbar">
+          <div class="left" id="toolbarLeft">
+            <button id="backBtn" style="display:none">← Back</button>
+            <span class="muted" id="resultInfo">—</span>
+            <span class="view-toggle" id="itemLayoutToggle" style="display:none" title="Cards or list">
+              <button type="button" id="layoutCards" data-layout="cards" class="active">Cards</button>
+              <button type="button" id="layoutList" data-layout="list">List</button>
+            </span>
+          </div>
+          <div class="right" id="toolbarRight">
+            <div class="toolbar-add-group" id="toolbarAddGroup">
+              <div id="addCategoryWrap" class="add-cat-top" title="Create a new category">
+                <input type="text" id="newCategory" placeholder="New category…" />
+                <button type="button" id="addCategoryBtn">Add category</button>
+              </div>
+              <div id="addMainPurposeWrap" class="add-cat-top" title="Create a new main purpose">
+                <input type="text" id="newMainPurpose" placeholder="New main purpose…" />
+                <button type="button" id="addMainPurposeBtn">Add purpose</button>
+              </div>
+            </div>
+            <label id="editCatToggleWrap" style="display:none; gap:6px; align-items:center; margin:0; font-size:.8rem; color:var(--text); cursor:pointer; white-space:nowrap">
+              <input type="checkbox" id="editCategoriesChk" />
+              Edit categories
+            </label>
+            <label id="editPurposeToggleWrap" style="display:none; gap:6px; align-items:center; margin:0; font-size:.8rem; color:var(--text); cursor:pointer; white-space:nowrap">
+              <input type="checkbox" id="editPurposesChk" />
+              Edit main purpose
+            </label>
+            <button class="arrow" id="prevBtn" title="Previous page (←)">◀</button>
+            <span class="muted" id="pageLabel">Page 1</span>
+            <button class="arrow" id="nextBtn" title="Next page (→)">▶</button>
+          </div>
+        </div>
+        <!-- Fixed multi-category controls (does not scroll with the item list) -->
+        <div id="bulkCatBarHost" class="bulk-cat-host" aria-label="Multi category selection"></div>
+        <div id="aeImgMatches"></div>
+      </div>
+      <div class="content content-scroll" id="content"><div class="empty">Loading…</div></div>
+      <div class="content content-scroll" id="syncView" hidden>
+        <h2 id="syncTitle" style="margin:4px 0 8px">AliExpress sync</h2>
+        <p class="hint" id="syncHint" style="margin-top:0">A browser window may open for login. The tool does not read your password.</p>
+        <div class="sync-btns" id="syncButtons" style="max-width:520px">
+          <div class="btn-row" id="syncOrderRow">
+            <button class="primary" id="btnScrapeOrders" title="Sync the past 30 days via aliexpress-mcp">Orders (month)</button>
+            <button id="btnScrapeOrdersAll" title="Sync the full order history">Orders (full)</button>
+          </div>
+          <div class="btn-row" id="syncRefundRow">
+            <button class="primary" id="btnScrapeRefunds" title="Past 30 days of refunds">Refunds (month)</button>
+            <button id="btnScrapeRefundsAll" title="Full refund list">Refunds (full)</button>
+          </div>
+          <div class="btn-row single" id="syncImageRow">
+            <button id="btnRefreshImages" title="Refresh product images from order detail pages">Refresh images</button>
+          </div>
+        </div>
+        <label id="labelAutoLogin" style="display:flex; gap:6px; align-items:center; margin-top:10px;">
+          <input type="checkbox" id="actionAutoLogin" />
+          Auto-login from .env
+        </label>
+        <div class="action-status-box" id="actionStatus">Sync: idle</div>
+        <pre id="actionLog" class="hint" style="border:1px solid var(--border);border-radius:8px;background:rgba(0,0,0,.2);max-height:50vh;overflow:auto"></pre>
+      </div>
+      <div class="content-footer" id="contentFooter">
+        <div class="pager-bar" id="pagerBar">
+          <button class="arrow" id="prevBtn2" title="Previous page">◀</button>
+          <span class="muted" id="pager">—</span>
+          <button class="arrow" id="nextBtn2" title="Next page">▶</button>
+        </div>
+        <p class="hint" id="keyHint" style="padding:0 10px 8px;margin:0;font-size:.7rem">
+          Keys: <b id="keyLeft">←</b>/<b id="keyRight">→</b> pages · <b id="keyTab">Tab</b> cycle tabs · <b id="keyCtrlD">Ctrl+D</b> show HTML ids
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="modal">
+    <div class="modal" id="modalCard">
+      <header id="modalHeader">
+        <strong id="modalTitle">Order</strong>
+        <button id="modalClose">Close</button>
+      </header>
+      <div class="body" id="modalBody"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <div class="cam-modal" id="camModal" role="dialog" aria-modal="true" aria-label="Camera">
+    <video id="camVideo" autoplay playsinline muted></video>
+    <div class="btn-row" id="camActions" style="justify-content:center">
+      <button type="button" class="primary" id="camCaptureBtn">Take photo</button>
+      <button type="button" id="camCloseBtn">Cancel</button>
+    </div>
+    <p class="hint" id="camHint" style="color:#c7d2fe">Fill the frame with the real item (same side as the order photo if you can). Esc cancels.</p>
+  </div>
+
+  <script>
+    const state = {
+      view: 'by-item',
+      itemLayout: localStorage.getItem('ae_item_layout') || 'cards', // cards | list
+      editCategories: localStorage.getItem('ae_edit_categories') === '1',
+      editPurposes: localStorage.getItem('ae_edit_purposes') === '1',
+      offset: 0,
+      limit: 60,
+      total: 0,
+      categories: [],
+      mainPurposes: [],
+      selected: new Set(),
+      selectedGroupKeys: new Set(), // multi-select category on item list
+      itemNav: [], // [{key, label}] ALL matching items for prev/next
+      drill: null, // { type, key, title, grain? }
+      chart: null,
+      charts: [], // Chart.js instances (month/year dual view)
+      actionPoll: null,
+      lastActionRunning: false,
+      lastActionKey: '',
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const toast = (msg, kind = 'ok', ms) => {
+      const el = $('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('warn', 'err');
+      if (kind === 'warn') el.classList.add('warn');
+      if (kind === 'err') el.classList.add('err');
+      el.style.display = 'block';
+      clearTimeout(toast._t);
+      const dur = ms ?? (kind === 'err' ? 7000 : kind === 'warn' ? 4500 : 3200);
+      toast._t = setTimeout(() => { el.style.display = 'none'; }, dur);
+    };
+
+    const SYNC_BTN_IDS = [
+      'btnScrapeOrders', 'btnScrapeOrdersAll',
+      'btnScrapeRefunds', 'btnScrapeRefundsAll',
+      'btnRefreshImages',
+    ];
+
+    function setSyncButtonsBusy(busy) {
+      SYNC_BTN_IDS.forEach(id => {
+        const b = $(id);
+        if (b) b.disabled = !!busy;
+      });
+    }
+
+    function setActionStatus(text, kind) {
+      const el = $('actionStatus');
+      if (!el) return;
+      el.textContent = text;
+      el.classList.remove('running', 'ok', 'err');
+      if (kind) el.classList.add(kind);
+    }
+
+    function money(v) {
+      if (v === null || v === undefined || v === '') return '—';
+      const n = Number(v);
+      if (Number.isNaN(n)) return '—';
+      // Always show $ with thousands separators, e.g. $1,234.56
+      return n.toLocaleString('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+      }[c]));
+    }
+    function qs(params) {
+      const u = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') u.set(k, v);
+      });
+      return u.toString();
+    }
+    function filtersBase() {
+      return {
+        q: $('q').value.trim(),
+        category: $('category').value,
+        main_purpose: $('main_purpose')?.value || '',
+        status: $('status').value,
+        date_from: $('date_from').value,
+        date_to: $('date_to').value,
+        sort: $('sort').value,
+        uncategorized: $('uncategorized').checked ? '1' : '',
+        has_refund: $('has_refund').checked ? '1' : '',
+        grain: $('grain').value,
+        limit: state.limit,
+        offset: state.offset,
+      };
+    }
+
+    async function api(path, opts) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...opts,
+      });
+      if (!res.ok) {
+        let msg = res.statusText;
+        try { const j = await res.json(); msg = j.error || j.description || msg; } catch {}
+        throw new Error(msg);
+      }
+      return res.json();
+    }
+
+    async function apiForm(path, formData) {
+      const res = await fetch(path, { method: 'POST', body: formData });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      if (!res.ok) {
+        throw new Error(data?.error || data?.description || res.statusText || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    let _camStream = null;
+    function closeOrderItemCamera() {
+      $('camModal')?.classList.remove('open');
+      if (_camStream) {
+        _camStream.getTracks().forEach(t => t.stop());
+        _camStream = null;
+      }
+      const v = $('camVideo');
+      if (v) v.srcObject = null;
+    }
+    async function openOrderItemCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        $('aeImgCamFile')?.click();
+        return;
+      }
+      try {
+        _camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        const v = $('camVideo');
+        if (v) {
+          v.srcObject = _camStream;
+          await v.play().catch(() => {});
+        }
+        $('camModal')?.classList.add('open');
+      } catch (_) {
+        $('aeImgCamFile')?.click();
+      }
+    }
+    async function captureOrderItemPhoto() {
+      const v = $('camVideo');
+      if (!v || !v.videoWidth) return toast('Camera not ready', 'warn');
+      const canvas = document.createElement('canvas');
+      canvas.width = v.videoWidth;
+      canvas.height = v.videoHeight;
+      canvas.getContext('2d').drawImage(v, 0, 0);
+      closeOrderItemCamera();
+      canvas.toBlob(async (blob) => {
+        if (!blob) return toast('Could not capture photo', 'err');
+        await searchPurchasedByImageFile(new File([blob], 'camera.jpg', { type: 'image/jpeg' }));
+      }, 'image/jpeg', 0.92);
+    }
+    function openPhotoMatch(m) {
+      const key = m.image_id ? `img:${m.image_id}` : m.group_key;
+      if (key) {
+        document.querySelectorAll('.tabs button').forEach(b => {
+          b.classList.toggle('active', b.dataset.view === 'by-item');
+        });
+        state.view = 'by-item';
+        state.drill = { type: 'item-name', key, label: m.title || '' };
+        state.offset = 0;
+        loadView();
+        return;
+      }
+      if (m.order_id) openOrder(m.order_id);
+    }
+    function renderPurchasedImageMatches(data) {
+      const host = $('aeImgMatches');
+      const status = $('aeImgSearchStatus');
+      if (status) status.textContent = data.message || '';
+      if (!host) return;
+      const matches = data.matches || [];
+      if (!matches.length) {
+        host.innerHTML = `<div class="empty" style="padding:12px">No similar purchased items. Try a closer photo, or Refresh images first.</div>`;
+        return;
+      }
+      host.innerHTML = `<div class="ae-img-matches">${matches.map(m => `
+        <div class="ae-img-match" data-item-id="${m.item_id}">
+          <img src="${escapeHtml(m.image_url || '')}" alt="" onerror="this.style.opacity=.25" />
+          <div class="body">
+            <div class="pct">${m.percent != null ? m.percent : Math.round((m.score||0)*100)}% match</div>
+            <div style="font-weight:600;margin-top:2px">${escapeHtml(m.title || '')}</div>
+            <div class="muted">${m.order_count ? `${m.order_count} orders` : (m.order_id ? `order ${escapeHtml(String(m.order_id))}` : '')} ${escapeHtml(m.category || '')}</div>
+          </div>
+        </div>`).join('')}</div>`;
+      host.querySelectorAll('.ae-img-match').forEach((el, i) => {
+        el.addEventListener('click', () => openPhotoMatch(matches[i]));
+      });
+    }
+    function loadImageElement(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Could not read that picture'));
+        img.src = src;
+      });
+    }
+    async function fileToJpegFile(file) {
+      if (!file) return file;
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await loadImageElement(url);
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (!w || !h) throw new Error('Invalid image');
+        const maxSide = 1600;
+        const scale = Math.min(1, maxSide / Math.max(w, h));
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+        if (!blob) return file;
+        const base = String(file.name || 'photo').replace(/\.[^.]+$/, '');
+        return new File([blob], `${base}.jpg`, { type: 'image/jpeg' });
+      } catch (_) {
+        // Chrome/Windows can't draw HEIC — send original bytes; server decodes HEIC.
+        return file;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+    async function searchPurchasedByImageFile(file) {
+      if (!file) return;
+      const status = $('aeImgSearchStatus');
+      if (status) status.textContent = 'CLIP compare (first run downloads the model and indexes photos)…';
+      if ($('aeImgMatches')) $('aeImgMatches').innerHTML = `<div class="empty" style="padding:12px">Comparing to order photos…</div>`;
+      try {
+        const jpeg = await fileToJpegFile(file);
+        const fd = new FormData();
+        fd.append('image', jpeg, jpeg.name || 'photo.jpg');
+        fd.append('limit', '24');
+        const data = await apiForm('/api/items/search-image', fd);
+        renderPurchasedImageMatches(data);
+        toast(data.message || `${(data.matches || []).length} match(es)`);
+      } catch (e) {
+        if (status) status.textContent = 'Take a picture of the physical item; it is compared to your saved order photos.';
+        if ($('aeImgMatches')) $('aeImgMatches').innerHTML = '';
+        toast(e.message, 'err');
+      }
+    }
+
+    function setSelectedCount() {
+      const el = $('selectedCount');
+      if (el) el.textContent = `${state.selected.size} selected`;
+    }
+
+    function categoryOptionsHtml(selected) {
+      return state.categories.map(c =>
+        `<option value="${escapeHtml(c.name)}" ${c.name === selected ? 'selected' : ''}>${escapeHtml(c.name)} (${c.item_count})</option>`
+      ).join('');
+    }
+    function purposeOptionsHtml(selected) {
+      const purposes = state.mainPurposes?.length
+        ? state.mainPurposes
+        : [{ name: 'Unknown', item_count: 0 }];
+      return purposes.map(p =>
+        `<option value="${escapeHtml(p.name)}" ${p.name === selected ? 'selected' : ''}>${escapeHtml(p.name)} (${p.item_count ?? 0})</option>`
+      ).join('');
+    }
+
+    function fillCategorySelects(stats) {
+      const cats = state.categories;
+      const cur = $('category').value;
+      $('category').innerHTML = `<option value="">All categories</option>` +
+        cats.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)} (${c.item_count})</option>`).join('');
+      if (cur) $('category').value = cur;
+
+      if ($('main_purpose')) {
+        const curP = $('main_purpose').value;
+        const purposes = state.mainPurposes?.length
+          ? state.mainPurposes
+          : [{ name: 'Unknown', item_count: 0 }];
+        $('main_purpose').innerHTML = `<option value="">All purposes</option>` +
+          purposes.map(p =>
+            `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} (${p.item_count ?? 0})</option>`
+          ).join('');
+        if (curP) $('main_purpose').value = curP;
+      }
+
+      if (stats?.by_status) {
+        const curS = $('status').value;
+        $('status').innerHTML = `<option value="">All statuses</option>` +
+          stats.by_status.map(s =>
+            `<option value="${escapeHtml(s.status)}">${escapeHtml(s.status)} (${s.order_count})</option>`
+          ).join('');
+        if (curS) $('status').value = curS;
+      }
+    }
+
+    async function loadMeta() {
+      const [health, stats, cats, purposes] = await Promise.all([
+        api('/api/health'),
+        api('/api/stats'),
+        api('/api/categories'),
+        api('/api/main-purposes'),
+      ]);
+      state.categories = cats;
+      state.mainPurposes = purposes || [{ name: 'Unknown', item_count: 0 }];
+      $('dbBadge').textContent = health.exists ? 'SQLite ready' : 'DB missing';
+      const statsHtml = `
+        <span><b>${stats.orders}</b> orders</span>
+        <span><b>${stats.items}</b> items</span>
+        <span><b>${stats.refunds}</b> refunds</span>
+        <span>spend <b>${money(stats.total_spend)}</b></span>
+        <span>refunded <b>${money(stats.total_refunds)}</b></span>
+        <span>${escapeHtml(stats.date_min || '?')} → ${escapeHtml(stats.date_max || '?')}</span>
+        <span>renamed <b>${stats.renamed_items || 0}</b></span>
+      `;
+      if ($('statsBar')) $('statsBar').innerHTML = statsHtml;
+      if ($('statsBarMobile')) $('statsBarMobile').innerHTML = statsHtml;
+      fillCategorySelects(stats);
+    }
+
+    function imgUrl(item) {
+      if (!item) return '';
+      // Prefer local/server image endpoint (falls back to remote CDN)
+      if (item.id) return `/api/image/${item.id}`;
+      const remote = item.image_url || item.sample_image_url || '';
+      if (remote && remote.startsWith('//')) return 'https:' + remote;
+      return remote;
+    }
+
+    function itemCard(it) {
+      const name = it.effective_name || it.display_name || it.order_title || it.title || '(untitled)';
+      const checked = state.selected.has(it.id) ? 'checked' : '';
+      const renamed = it.display_name ? `<span class="chip user">renamed</span>` : '';
+      const method = it.category_method === 'manual'
+        ? `<span class="chip good">manual</span>`
+        : `<span class="chip">auto</span>`;
+      const orderNameChip = `<span class="chip user">order page</span>`;
+      return `
+        <div class="card ${state.selected.has(it.id) ? 'selected' : ''}" data-id="${it.id}">
+          <div class="thumb" style="background-image:url('${escapeHtml(imgUrl(it))}')">
+            ${imgUrl(it) ? '' : '<div class="placeholder">no image</div>'}
+          </div>
+          <div class="card-body">
+            <div class="title" title="${escapeHtml(it.order_title || it.title || '')}">${escapeHtml(name)}</div>
+            <div class="meta">
+              <div>Order <a href="#" data-order="${escapeHtml(it.order_id)}">${escapeHtml(it.order_id)}</a> · ${escapeHtml(it.order_date || '')}</div>
+              <div>${money(it.unit_price)} × ${escapeHtml(it.qty ?? 1)} = ${money(it.line_total)}</div>
+              <div>${escapeHtml(it.order_store || '')} · ${escapeHtml(it.order_status || '')}</div>
+            </div>
+            <div class="chips">
+              <span class="chip">${escapeHtml(it.category || 'Unknown')}</span>
+              <span class="chip user" title="Main Purpose">Purpose: ${escapeHtml(it.main_purpose || 'Unknown')}</span>
+              ${orderNameChip}${renamed}${method}
+            </div>
+            <div class="inline-edit">
+              <input type="text" class="rename-input" data-id="${it.id}" value="${escapeHtml(it.display_name || '')}" placeholder="Display name (rename)…" />
+              <button class="save-rename" data-id="${it.id}">Save</button>
+            </div>
+            <div class="card-actions">
+              <input type="checkbox" class="sel" data-id="${it.id}" ${checked} />
+              <select class="cat-select" data-id="${it.id}">${categoryOptionsHtml(it.category)}</select>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function amtEdited(current, original) {
+      if (original === null || original === undefined || original === '') return '';
+      if (Number(current) === Number(original)) return '';
+      return `<span class="edited-flag" title="Original: ${money(original)}">edited</span>`;
+    }
+
+    async function openOrder(orderId) {
+      let data;
+      try {
+        data = await api(`/api/orders/${encodeURIComponent(orderId)}`);
+      } catch (e) {
+        toast(e.message || 'Order not in the list', 'warn');
+        return;
+      }
+      const o = data.order;
+      $('modalTitle').textContent = `Order ${o.order_id}`;
+      const itemsHtml = (data.items || []).map(it => {
+        const name = it.effective_name || it.title || '(untitled)';
+        const refund = (data.refunds || []).find(r => r.trade_order_line_id && r.trade_order_line_id === it.order_line_id);
+        return `
+          <div class="order-item" id="order-item-${it.id}">
+            <img src="${escapeHtml(imgUrl(it))}" alt="" onerror="this.style.opacity=.2" />
+            <div>
+              <div><strong>${escapeHtml(name)}</strong>${refund ? ` <span class="chip good">refund ${money(refund.refund_amount)}</span>` : ''}</div>
+              <div class="muted">${escapeHtml(it.title || '')} · ${escapeHtml(it.category || '')}</div>
+              <div class="inline-edit" style="margin-top:8px; align-items:end">
+                <div>
+                  <label>Unit $</label>
+                  <input type="number" step="0.01" class="money-input item-unit" data-id="${it.id}"
+                    value="${it.unit_price ?? ''}" />
+                  ${amtEdited(it.unit_price, it.unit_price_original)}
+                </div>
+                <div>
+                  <label>Qty</label>
+                  <input type="number" step="1" class="money-input item-qty" data-id="${it.id}"
+                    value="${it.qty ?? ''}" />
+                  ${amtEdited(it.qty, it.qty_original)}
+                </div>
+                <div>
+                  <label>Line total $</label>
+                  <input type="number" step="0.01" class="money-input item-line" data-id="${it.id}"
+                    value="${it.line_total ?? ''}" />
+                  ${amtEdited(it.line_total, it.line_total_original)}
+                </div>
+                <button class="save-item-amt primary" data-id="${it.id}">Save</button>
+                <button class="reset-item-amt" data-id="${it.id}">Reset</button>
+              </div>
+              <div class="inline-edit" style="margin-top:6px">
+                <input type="text" class="rename-input" data-id="${it.id}" value="${escapeHtml(it.display_name || '')}" placeholder="Display name…" />
+                <button class="save-rename" data-id="${it.id}">Save name</button>
+                <select class="cat-select" data-id="${it.id}">${categoryOptionsHtml(it.category)}</select>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+      const refundsHtml = (data.refunds || []).length
+        ? `<h3>Refunds</h3><table class="data"><thead><tr>
+            <th>Status</th><th>Amount $</th><th>Date</th><th>Reason</th><th></th>
+          </tr></thead><tbody>
+          ${data.refunds.map(r => `<tr>
+            <td>${escapeHtml(r.status || '')}</td>
+            <td>
+              <input type="number" step="0.01" class="money-input refund-amt" data-id="${r.id}"
+                value="${r.refund_amount ?? ''}" />
+              ${amtEdited(r.refund_amount, r.refund_amount_original)}
+            </td>
+            <td>${escapeHtml(r.created_at || '')}</td>
+            <td>${escapeHtml(r.reason || '')}</td>
+            <td>
+              <button class="save-refund-amt primary" data-id="${r.id}">Save</button>
+              <button class="reset-refund-amt" data-id="${r.id}">Reset</button>
+            </td>
+          </tr>`).join('')}
+          </tbody></table>`
+        : '<p class="muted">No refunds linked.</p>';
+      $('modalBody').innerHTML = `
+        <div class="meta" style="margin-bottom:12px">
+          <div><b>Date:</b> ${escapeHtml(o.order_date || '')} · <b>Status:</b> ${escapeHtml(o.status || '')}</div>
+          <div><b>Store:</b> ${escapeHtml(o.store || '')}</div>
+          <div class="inline-edit" style="margin-top:10px; align-items:end">
+            <div>
+              <label>Order total $ (after discount)</label>
+              <input type="number" step="0.01" class="money-input" id="orderTotalEdit"
+                value="${o.order_total ?? ''}" />
+              ${amtEdited(o.order_total, o.order_total_original)}
+            </div>
+            <div>
+              <label>Subtotal est $</label>
+              <input type="number" step="0.01" class="money-input" id="orderSubEdit"
+                value="${o.subtotal_est ?? ''}" />
+              ${amtEdited(o.subtotal_est, o.subtotal_est_original)}
+            </div>
+            <div>
+              <label>Discount est $</label>
+              <input type="number" step="0.01" class="money-input" id="orderDiscEdit"
+                value="${o.discount_est ?? ''}" />
+              ${amtEdited(o.discount_est, o.discount_est_original)}
+            </div>
+            <button class="primary" id="orderAmtSave" data-order="${escapeHtml(o.order_id)}">Save order $</button>
+            <button id="orderAmtReset" data-order="${escapeHtml(o.order_id)}">Reset order $</button>
+          </div>
+          <div style="margin-top:8px" class="muted">Refunds sum: ${money(o.refund_amount_total)}</div>
+          <div class="btn-row" style="margin-top:10px">
+            ${o.detail_url ? `<a href="${escapeHtml(o.detail_url)}" target="_blank" rel="noopener"><button type="button">Open on AliExpress</button></a>` : ''}
+            <button type="button" class="primary" id="btnRefreshThisOrder" data-order="${escapeHtml(o.order_id)}">Refresh order from AE</button>
+            <button type="button" id="btnRefreshRefunds" data-order="${escapeHtml(o.order_id)}">Refresh refunds from AE</button>
+          </div>
+          <p class="hint">Refresh opens Chrome in the background and re-pulls detail/images (or full refunds list).</p>
+        </div>
+        <h3>Items (${data.items.length})</h3>
+        <div class="order-items">${itemsHtml || '<div class="empty">No items</div>'}</div>
+        ${refundsHtml}
+      `;
+      $('modal').style.display = 'flex';
+      wireDynamic($('modalBody'));
+      wireAmountEditors(orderId);
+      const ro = $('btnRefreshThisOrder');
+      if (ro) {
+        ro.addEventListener('click', async () => {
+          await runAction('refresh_order', { order_id: orderId, no_login_wait: true });
+        });
+      }
+      const rr = $('btnRefreshRefunds');
+      if (rr) {
+        rr.addEventListener('click', async () => {
+          await runAction('refresh_refunds', { order_id: orderId, auto_login: !!$('actionAutoLogin')?.checked });
+        });
+      }
+    }
+
+    function wireAmountEditors(orderId) {
+      const root = $('modalBody');
+      const reload = async () => { await openOrder(orderId); await loadMeta(); };
+
+      const saveOrder = root.querySelector('#orderAmtSave');
+      if (saveOrder) {
+        saveOrder.addEventListener('click', async () => {
+          try {
+            await api(`/api/orders/${encodeURIComponent(orderId)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({
+                order_total: root.querySelector('#orderTotalEdit')?.value,
+                subtotal_est: root.querySelector('#orderSubEdit')?.value,
+                discount_est: root.querySelector('#orderDiscEdit')?.value,
+              }),
+            });
+            toast('Order amounts saved');
+            await reload();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      }
+      const resetOrder = root.querySelector('#orderAmtReset');
+      if (resetOrder) {
+        resetOrder.addEventListener('click', async () => {
+          try {
+            await api(`/api/orders/${encodeURIComponent(orderId)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ reset_amounts: true }),
+            });
+            toast('Order amounts reset');
+            await reload();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      }
+
+      root.querySelectorAll('.save-item-amt').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.id;
+          const unit = root.querySelector(`.item-unit[data-id="${id}"]`)?.value;
+          const qty = root.querySelector(`.item-qty[data-id="${id}"]`)?.value;
+          const line = root.querySelector(`.item-line[data-id="${id}"]`)?.value;
+          try {
+            await api(`/api/items/${id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ unit_price: unit, qty, line_total: line }),
+            });
+            toast('Item amounts saved');
+            await reload();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      });
+      root.querySelectorAll('.reset-item-amt').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            await api(`/api/items/${btn.dataset.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ reset_amounts: true }),
+            });
+            toast('Item amounts reset');
+            await reload();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      });
+
+      root.querySelectorAll('.save-refund-amt').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.id;
+          const amt = root.querySelector(`.refund-amt[data-id="${id}"]`)?.value;
+          try {
+            await api(`/api/refunds/${id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ refund_amount: amt }),
+            });
+            toast('Refund amount saved');
+            await reload();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      });
+      root.querySelectorAll('.reset-refund-amt').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            await api(`/api/refunds/${btn.dataset.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ reset_amounts: true }),
+            });
+            toast('Refund amount reset');
+            await reload();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      });
+    }
+
+    function wireDynamic(root) {
+      root.querySelectorAll('[data-order]').forEach(a => {
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          openOrder(a.getAttribute('data-order'));
+        });
+      });
+      root.querySelectorAll('.sel').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const id = Number(cb.dataset.id);
+          if (cb.checked) state.selected.add(id); else state.selected.delete(id);
+          setSelectedCount();
+          const card = root.querySelector(`.card[data-id="${id}"]`);
+          if (card) card.classList.toggle('selected', cb.checked);
+        });
+      });
+      root.querySelectorAll('.cat-select').forEach(sel => {
+        sel.addEventListener('change', async () => {
+          try {
+            await api(`/api/items/${sel.dataset.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ category: sel.value }),
+            });
+            toast('Category saved');
+            await loadMeta();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      });
+      root.querySelectorAll('.save-rename').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.id;
+          const input = root.querySelector(`.rename-input[data-id="${id}"]`);
+          try {
+            await api(`/api/items/${id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ display_name: input?.value || '' }),
+            });
+            toast('Display name saved');
+            await loadMeta();
+            await loadView();
+          } catch (e) { toast(e.message); }
+        });
+      });
+    }
+
+    function showPager() {
+      const pages = Math.max(1, Math.ceil((state.total || 0) / state.limit) || 1);
+      const page = Math.floor(state.offset / state.limit) + 1;
+      const label = state.total
+        ? `Page ${page} / ${pages} · ${state.total} groups/rows`
+        : 'Page —';
+      if ($('pager')) $('pager').textContent = label;
+      if ($('pageLabel')) $('pageLabel').textContent = state.total ? `${page} / ${pages}` : '—';
+      const atStart = state.offset <= 0 || !!state.drill;
+      const atEnd = state.offset + state.limit >= state.total || !!state.drill || !state.total;
+      ['prevBtn', 'prevBtn2'].forEach(id => { if ($(id)) $(id).disabled = atStart; });
+      ['nextBtn', 'nextBtn2'].forEach(id => { if ($(id)) $(id).disabled = atEnd; });
+      if ($('backBtn')) $('backBtn').style.display = state.drill ? '' : 'none';
+    }
+
+    function goPrevPage() {
+      if (state.drill) return;
+      if (state.offset <= 0) return;
+      state.offset = Math.max(0, state.offset - state.limit);
+      loadView();
+    }
+    function goNextPage() {
+      if (state.drill) return;
+      if (state.offset + state.limit >= state.total) return;
+      state.offset += state.limit;
+      loadView();
+    }
+
+    const TAB_VIEWS = ['by-item', 'photos', 'by-order', 'by-period', 'by-category', 'refunds', 'packages', 'items', 'labels', 'purposes', 'sync'];
+    function isSamsungFold6() {
+      const ua = navigator.userAgent || '';
+      if (/SM-F956/i.test(ua)) return true;
+      const dpr = window.devicePixelRatio || 1;
+      const short = Math.min(screen.width, screen.height);
+      const long = Math.max(screen.width, screen.height);
+      if (dpr < 2.4 || dpr > 3.2) return false;
+      return short >= 680 && short <= 860 && long >= 760 && long <= 980;
+    }
+    function isPhoneLayout() {
+      if (document.documentElement.classList.contains('is-fold6') || isSamsungFold6()) return true;
+      return window.matchMedia('(max-width: 700px), (max-device-width: 900px) and (pointer: coarse)').matches;
+    }
+    function tabIsVisible(view) {
+      if (view !== 'photos') return true;
+      return isPhoneLayout();
+    }
+    function visibleTabs() {
+      return TAB_VIEWS.filter(tabIsVisible);
+    }
+    function switchTab(view) {
+      if (!TAB_VIEWS.includes(view) || !tabIsVisible(view)) return;
+      document.querySelectorAll('.tabs button').forEach(b => {
+        b.classList.toggle('active', b.dataset.view === view);
+      });
+      state.view = view;
+      state.drill = null;
+      state.offset = 0;
+      state.selected.clear();
+      setSelectedCount();
+      if (view !== 'by-item') {
+        syncItemLayoutToggle(false);
+        syncEditCategoriesToggle(false);
+        syncEditPurposeToggle(false);
+        hideBulkCatBar();
+      }
+      const syncing = view === 'sync';
+      const content = $('content');
+      const syncView = $('syncView');
+      const toolbar = $('listToolbar');
+      const footer = document.querySelector('.content-footer');
+      if (content) content.hidden = syncing;
+      if (syncView) syncView.hidden = !syncing;
+      if (toolbar) toolbar.style.display = syncing ? 'none' : '';
+      if (footer) footer.style.display = syncing ? 'none' : '';
+      loadView();
+    }
+    function cycleTab(dir) {
+      const i = visibleTabs().indexOf(state.view);
+      const tabs = visibleTabs();
+      const next = tabs[(i + dir + tabs.length) % tabs.length];
+      switchTab(next);
+    }
+
+    function itemStatsCardsHtml(st, { compact = false } = {}) {
+      const s = st || {};
+      const cards = [
+        ['Number of items', s.item_count ?? 0],
+        ['Orders', s.order_count ?? 0],
+        ['Total qty', s.total_qty ?? 0],
+        ['Total cost', money(s.total_cost ?? s.line_total_sum)],
+        ['Average unit cost', money(s.average_cost)],
+        ['Average line cost', money(s.average_line_cost)],
+        ['Lowest unit', money(s.lowest)],
+        ['Highest unit', money(s.highest)],
+        ['Refunds', money(s.refund_total)],
+        ['First price', money(s.first_price)],
+        ['Last price', money(s.last_price)],
+        ['Price change', money(s.price_change)],
+      ];
+      const shown = compact ? cards.slice(0, 8) : cards;
+      return `
+        <div class="stat-grid ${compact ? 'mini-stats' : 'detail-stats'}" id="${compact ? '' : 'statGrid'}">
+          ${shown.map((c, i) => `
+            <div class="stat-card" id="${compact ? '' : `statCard${i + 1}`}">
+              <div class="label">${escapeHtml(c[0])}</div>
+              <div class="value">${c[1]}</div>
+              ${!compact && c[0] === 'First price' ? `<div class="muted">${escapeHtml(s.first_date || '')}</div>` : ''}
+              ${!compact && c[0] === 'Last price' ? `<div class="muted">${escapeHtml(s.last_date || '')}</div>` : ''}
+            </div>`).join('')}
+        </div>`;
+    }
+
+    function groupStatsFromListRow(g) {
+      return {
+        item_count: g.item_count,
+        order_count: g.order_count,
+        total_qty: g.total_qty,
+        total_cost: g.total_cost ?? g.line_total_sum,
+        line_total_sum: g.line_total_sum,
+        average_cost: g.average_cost,
+        average_line_cost: g.average_line_cost,
+        lowest: g.lowest,
+        highest: g.highest,
+        first_price: g.first_price,
+        last_price: g.last_price,
+        first_date: g.first_date,
+        last_date: g.last_date,
+      };
+    }
+
+    function currentItemNavIndex() {
+      const key = state.drill?.key;
+      if (!key || !state.itemNav?.length) return -1;
+      return state.itemNav.findIndex(x => x.key === key);
+    }
+
+    function goItemNav(dir) {
+      const idx = currentItemNavIndex();
+      if (idx < 0) {
+        toast('Navigation list not loaded — reopen from the item list');
+        return;
+      }
+      const next = idx + dir;
+      if (next < 0 || next >= state.itemNav.length) {
+        toast(dir < 0 ? 'First item' : 'Last item');
+        return;
+      }
+      const n = state.itemNav[next];
+      state.drill = { type: 'item-name', key: n.key, label: n.label };
+      loadView();
+    }
+
+    async function ensureItemNavKeys() {
+      if (state.itemNav?.length) return state.itemNav;
+      const f = filtersBase();
+      const data = await api(`/api/groups/by-item-name/keys?${qs({
+        ...f,
+        limit: '',
+        offset: '',
+      })}`);
+      state.itemNav = (data.keys || []).map(k => ({
+        key: k.key,
+        label: k.label || k.key,
+      }));
+      return state.itemNav;
+    }
+
+    async function runAction(action, extra = {}) {
+      const label = {
+        scrape_orders: 'Get orders (past month)',
+        scrape_orders_all: 'Full order refresh',
+        scrape_refunds: 'Get refunds (past month)',
+        scrape_refunds_all: 'Full refund refresh',
+        refresh_images: 'Refresh images',
+        refresh_order: 'Refresh order',
+        refresh_refunds: 'Refresh refunds',
+      }[action] || action;
+
+      setActionStatus(`Sync: starting — ${label}…`, 'running');
+      setSyncButtonsBusy(true);
+      toast(`Starting: ${label}…`, 'warn', 2500);
+
+      try {
+        const body = {
+          action,
+          auto_login: !!$('actionAutoLogin')?.checked,
+          ...extra,
+        };
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 20000);
+        let r;
+        try {
+          const res = await fetch('/api/actions/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: ctrl.signal,
+          });
+          clearTimeout(t);
+          let data = null;
+          try { data = await res.json(); } catch { data = null; }
+          if (!res.ok) {
+            const msg = data?.error || data?.description || res.statusText || `HTTP ${res.status}`;
+            throw new Error(msg);
+          }
+          r = data;
+        } catch (e) {
+          clearTimeout(t);
+          if (e.name === 'AbortError') {
+            throw new Error(
+              'Server did not respond in 20s. Restart the app (start.bat / app.py) and try again.'
+            );
+          }
+          throw e;
+        }
+
+        if (!r || r.ok === false) {
+          const msg = r?.error || 'Action failed to start';
+          setActionStatus(`Sync: failed to start — ${msg}`, 'err');
+          setSyncButtonsBusy(false);
+          toast(msg, 'err');
+          pollActionStatus(true);
+          return;
+        }
+
+        const msg = r.status?.message || `Started ${label}`;
+        setActionStatus(`Sync: running — ${msg}`, 'running');
+        toast(msg, 'warn', 4000);
+        state.lastActionRunning = true;
+        state.lastActionKey = `${r.status?.action || action}|${r.status?.started_at || ''}`;
+        pollActionStatus(true);
+      } catch (e) {
+        setActionStatus(`Sync: error — ${e.message}`, 'err');
+        setSyncButtonsBusy(false);
+        toast(e.message || 'Request failed', 'err');
+      }
+    }
+
+    async function pollActionStatus(force) {
+      try {
+        const res = await fetch('/api/actions/status', {
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (!res.ok) throw new Error(`Status HTTP ${res.status}`);
+        const st = await res.json();
+        const logEl = $('actionLog');
+        if (logEl) {
+          logEl.textContent = st.log_tail || '(no log yet)';
+          // keep tail visible
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        const wasRunning = state.lastActionRunning;
+        if (st.running) {
+          state.lastActionRunning = true;
+          setSyncButtonsBusy(true);
+          setActionStatus(
+            `Sync: RUNNING — ${st.action || '?'} (pid ${st.pid || '?'})\n${st.message || 'Chrome may open — do not close it until done.'}`,
+            'running'
+          );
+          if (state.actionPoll) clearTimeout(state.actionPoll);
+          state.actionPoll = setTimeout(() => pollActionStatus(false), 2000);
+          return;
+        }
+
+        // not running
+        setSyncButtonsBusy(false);
+        state.lastActionRunning = false;
+
+        let kind = '';
+        let text = 'Sync: idle';
+        if (st.action || st.message) {
+          const failed = st.exit_code != null && st.exit_code !== 0;
+          const okDone = st.exit_code === 0;
+          kind = failed ? 'err' : okDone ? 'ok' : '';
+          text = `Sync: ${st.message || 'idle'}` +
+            (st.action ? ` (${st.action})` : '') +
+            (st.exit_code != null && st.exit_code !== 0 ? `\nCheck log below for details.` : '');
+        }
+        setActionStatus(text, kind);
+
+        // Toast when a job we were watching finishes
+        if (wasRunning && force !== 'init') {
+          if (st.exit_code === 0) {
+            toast('Sync finished OK — list refreshed.', 'ok', 4500);
+          } else if (st.exit_code != null) {
+            toast(`Sync failed (exit ${st.exit_code}). See log under AliExpress sync.`, 'err', 8000);
+          } else {
+            toast(st.message || 'Sync stopped', 'warn', 5000);
+          }
+        }
+
+        if (state.actionPoll) {
+          clearTimeout(state.actionPoll);
+          state.actionPoll = null;
+        }
+        // refresh data when a job finishes
+        if (wasRunning && st.finished_at && force !== 'init') {
+          try {
+            await loadMeta();
+            await loadView();
+          } catch (e) {
+            toast(`Refresh UI failed: ${e.message}`, 'warn');
+          }
+        } else if (force && force !== 'init' && !st.running && st.finished_at) {
+          // started poll after start but job already done
+          try {
+            await loadMeta();
+            await loadView();
+          } catch (_) { /* ignore */ }
+        }
+      } catch (e) {
+        setActionStatus(
+          `Sync: cannot reach app — ${e.message}\nIs the server running? (start.bat / py -3.12 app.py)`,
+          'err'
+        );
+        setSyncButtonsBusy(false);
+        if (force && force !== 'init') {
+          toast(`Cannot reach app: ${e.message}`, 'err');
+        }
+        if (state.actionPoll) clearTimeout(state.actionPoll);
+        // keep trying if we thought a job was running
+        if (state.lastActionRunning) {
+          state.actionPoll = setTimeout(() => pollActionStatus(false), 4000);
+        }
+      }
+    }
+
+    async function saveGroupField(groupKey, kind, value) {
+      const v = (value || '').trim();
+      if (!groupKey || !v) return toast(kind === 'purpose' ? 'Pick a main purpose' : 'Pick a category');
+      const path = kind === 'purpose' ? '/api/items/bulk-purpose' : '/api/items/bulk-category';
+      const body = kind === 'purpose'
+        ? { group_key: groupKey, main_purpose: v }
+        : { group_key: groupKey, category: v };
+      try {
+        const r = await api(path, { method: 'POST', body: JSON.stringify(body) });
+        toast(`${kind === 'purpose' ? 'Purpose' : 'Category'} “${r.main_purpose || r.category}” · ${r.updated} lines`);
+        await loadMeta();
+        await loadView();
+      } catch (err) { toast(err.message); }
+    }
+    function wireItemTags(data) {
+      const tags = [...(data.tags || [])];
+      const known = data.known_tags || [];
+      const list = $('itemTagList');
+      const input = $('itemTagInput');
+      const suggest = $('itemTagSuggest');
+      const datalist = $('knownTagList');
+      if (!list) return;
+      if (datalist) {
+        datalist.innerHTML = known.map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
+      }
+      const render = () => {
+        list.innerHTML = tags.map((name, i) => `
+          <span class="tag-chip" id="itemTag${i}">${escapeHtml(name)}
+            <button type="button" data-remove-tag="${i}" title="Remove">×</button>
+          </span>`).join('') || '<span class="muted">No tags yet</span>';
+        list.querySelectorAll('[data-remove-tag]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            tags.splice(Number(btn.dataset.removeTag), 1);
+            render();
+          });
+        });
+        if (suggest) {
+          const have = new Set(tags.map(t => t.toLowerCase()));
+          suggest.innerHTML = known.filter(name => !have.has(name.toLowerCase())).slice(0, 12).map(name =>
+            `<button type="button" data-add-tag="${escapeHtml(name)}">${escapeHtml(name)}</button>`
+          ).join('');
+          suggest.querySelectorAll('[data-add-tag]').forEach(btn => {
+            btn.addEventListener('click', () => addTags(btn.dataset.addTag));
+          });
+        }
+      };
+      const addTags = (raw) => {
+        String(raw || '').split(',').map(s => s.trim()).filter(Boolean).forEach(name => {
+          if (!tags.some(t => t.toLowerCase() === name.toLowerCase())) tags.push(name.slice(0, 40));
+        });
+        if (input) input.value = '';
+        render();
+      };
+      render();
+      $('itemTagAdd')?.addEventListener('click', () => addTags(input?.value));
+      input?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ',') {
+          e.preventDefault();
+          addTags(input.value);
+        }
+      });
+      return () => {
+        if (input?.value.trim()) addTags(input.value);
+        return tags.slice();
+      };
+    }
+    async function saveItemFields(groupKey, currentTags) {
+      const category = ($('itemCategorySelect')?.value || '').trim();
+      const purpose = ($('itemPurposeSelect')?.value || '').trim();
+      const tags = currentTags ? currentTags() : [];
+      if (!groupKey || !category) return toast('Pick a category', 'warn');
+      if (!purpose) return toast('Pick a main purpose', 'warn');
+      try {
+        const [cat, tag] = await Promise.all([
+          api('/api/items/bulk-category', { method: 'POST', body: JSON.stringify({ group_key: groupKey, category }) }),
+          api('/api/items/bulk-purpose', { method: 'POST', body: JSON.stringify({ group_key: groupKey, main_purpose: purpose }) }),
+          api('/api/groups/tags', { method: 'POST', body: JSON.stringify({ group_key: groupKey, tags }) }),
+        ]);
+        toast(`Saved · ${cat.updated || tag.updated || 0} lines`);
+        await loadMeta();
+        await loadView();
+      } catch (err) { toast(err.message); }
+    }
+    function pictureStripHtml(data) {
+      const pictures = data.pictures || [];
+      if (!pictures.length) return '';
+      const cards = pictures.map((p, i) => {
+        const src = p.sample_item_id ? `/api/image/${p.sample_item_id}` : '';
+        const action = p.can_unmerge
+          ? `<button type="button" class="unmerge" id="unmergePic${i}" data-unmerge="${escapeHtml(p.source_key)}" data-title="${escapeHtml(p.title || '')}">Unmerge</button>`
+          : `<div class="muted">This group</div>`;
+        return `<div class="group-picture" id="groupPic${i}">
+          <img src="${escapeHtml(src)}" alt="" />
+          <div class="body">
+            <div style="font-weight:600">${escapeHtml((p.title || '').slice(0, 48))}</div>
+            <div class="muted">${p.order_count || 0} orders · ${p.lines || 0} lines</div>
+            ${action}
+          </div>
+        </div>`;
+      }).join('');
+      return `<section class="group-pictures" id="groupPictures">
+        <h3>Pictures in this group</h3>
+        <p class="hint">Unmerge a picture if it was added by mistake. It becomes its own item again.</p>
+        <div class="group-picture-row">${cards}</div>
+      </section>`;
+    }
+    async function unmergePicture(groupKey, sourceKey, title) {
+      if (!groupKey || !sourceKey) return;
+      const name = title || sourceKey;
+      if (!confirm(`Unmerge “${name}” from this item? It will show as its own item.`)) return;
+      try {
+        const r = await api('/api/groups/unmerge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ group_key: groupKey, source_key: sourceKey }),
+        });
+        toast(r.message || 'Unmerged');
+        state.itemNav = [];
+        loadView();
+      } catch (e) {
+        toast(e.message || 'Could not unmerge', 'warn');
+      }
+    }
+    function renderItemGroupDetail(data) {
+      const label = data.name || state.drill?.label || data.group_key || '';
+      const st = data.stats || {};
+      const img = data.sample_item_id
+        ? `/api/image/${data.sample_item_id}`
+        : (data.sample_image_url || '');
+      const cat = data.category || 'Unknown / Uncategorized';
+      const purpose = data.main_purpose || 'Unknown';
+      const navIdx = currentItemNavIndex();
+      const navTotal = state.itemNav?.length || 0;
+      const atFirst = navIdx <= 0;
+      const atLast = navIdx < 0 || navIdx >= navTotal - 1;
+
+      const orderRows = (data.orders || []).map(o => `
+        <tr class="clickable" data-order="${escapeHtml(o.order_id)}">
+          <td data-label="">${o.sample_item_id ? `<img src="/api/image/${o.sample_item_id}" alt="" style="width:42px;height:42px;object-fit:cover;border-radius:6px;display:block" />` : ''}</td>
+          <td data-label="Order"><code>${escapeHtml(o.order_id)}</code></td>
+          <td data-label="Date">${escapeHtml(o.order_date || '')}</td>
+          <td data-label="Status">${escapeHtml(o.status || '')}</td>
+          <td data-label="Store">${escapeHtml(o.store || '')}</td>
+          <td data-label="Lines">${o.line_count ?? '—'}</td>
+          <td data-label="Qty">${o.qty ?? '—'}</td>
+          <td data-label="Avg unit">${money(o.avg_unit_paid)}</td>
+          <td data-label="Unit range">${money(o.min_unit_paid)} – ${money(o.max_unit_paid)}</td>
+          <td data-label="Subtotal"><strong>${money(o.subtotal_amount)}</strong></td>
+          <td data-label="Order total">${money(o.order_total)}</td>
+          <td data-label="Discount">${money(o.discount_total)}</td>
+          <td data-label="Refunds">${money(o.refund_amount_total)}</td>
+        </tr>
+      `).join('');
+
+      return `
+        <div class="group-head">
+          <div>
+            <strong>${escapeHtml(label)}</strong>
+            <span class="muted"> · item + image identity</span>
+            <div class="hint">All $ values are cost after discount (line paid / unit paid)</div>
+          </div>
+          <div class="item-nav">
+            <button type="button" class="arrow" id="itemPrevBtn" ${atFirst ? 'disabled' : ''} title="Previous item">◀</button>
+            <span class="muted">${navIdx >= 0 ? `${navIdx + 1} / ${navTotal}` : '—'}</span>
+            <button type="button" class="arrow" id="itemNextBtn" ${atLast ? 'disabled' : ''} title="Next item">▶</button>
+          </div>
+        </div>
+        <div class="item-detail">
+          <section class="stat-panel">
+            <div class="stat-top">
+              <div class="stat-left" id="stat-left-1">
+                <div class="hero-img" style="background-image:url('${escapeHtml(img)}')"></div>
+                <div>
+                  <div class="title" style="margin-bottom:8px">${escapeHtml(label)}</div>
+                  <div class="chips" style="margin-bottom:10px">
+                    <span class="chip user">name + image</span>
+                    <span class="chip">${escapeHtml(cat)}</span>
+                    <span class="chip user" title="Main Purpose">Purpose: ${escapeHtml(purpose)}</span>
+                  </div>
+                  <div class="muted" style="font-size:.8rem">Category</div>
+                  <div class="inline-edit" id="itemCatEdit" style="margin-top:4px">
+                    <select id="itemCategorySelect">${categoryOptionsHtml(cat)}</select>
+                  </div>
+                  <div class="muted" style="font-size:.8rem;margin-top:10px">Main Purpose</div>
+                  <div class="inline-edit" id="itemPurposeEdit" style="margin-top:4px">
+                    <select id="itemPurposeSelect">${purposeOptionsHtml(purpose)}</select>
+                  </div>
+                </div>
+              </div>
+              <div class="stat-middle" id="stat-middle-1">
+                <div class="muted" style="margin-bottom:8px;font-size:.8rem">Tags</div>
+                <div class="tag-list" id="itemTagList"></div>
+                <div class="inline-edit">
+                  <input type="text" id="itemTagInput" list="knownTagList" placeholder="Pokemon, Pikachu…" />
+                  <button type="button" id="itemTagAdd">Add</button>
+                </div>
+                <datalist id="knownTagList"></datalist>
+                <div class="tag-suggest" id="itemTagSuggest"></div>
+              </div>
+              <div class="stat-right" id="stat-right-1">
+                <div class="muted" style="margin-bottom:8px;font-size:.8rem">Statistics (after discount)</div>
+                ${itemStatsCardsHtml(st)}
+              </div>
+              <button type="button" class="good item-fields-save" id="itemFieldsSave">Save</button>
+              <p class="hint item-fields-save" id="itemFieldsHint">Saves category, main purpose, and tags for every order line in this item.</p>
+            </div>
+          </section>
+
+          <section class="orders-panel">
+            <h3>Orders with this item (${(data.orders || []).length}) · paid after discount</h3>
+            <div style="overflow:auto">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Picture</th>
+                    <th>Order ID</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th>Store</th>
+                    <th>Lines</th>
+                    <th>Qty</th>
+                    <th>Avg unit</th>
+                    <th>Unit range</th>
+                    <th>Subtotal</th>
+                    <th>Order total</th>
+                    <th>Discount</th>
+                    <th>Refunds</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${orderRows || '<tr><td colspan="13" class="empty">No orders</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          ${pictureStripHtml(data)}
+        </div>
+      `;
+    }
+
+    async function loadLabelEditor(kind) {
+      const purpose = kind === 'purpose';
+      const rows = await api(purpose ? '/api/main-purposes' : '/api/categories');
+      $('resultInfo').textContent = purpose
+        ? `${rows.length} main purposes`
+        : `${rows.length} categories`;
+      state.total = 0;
+      state.offset = 0;
+      const body = (rows || []).map((item, i) => {
+        const locked = item.name === 'Unknown / Uncategorized' || (purpose && item.name === 'Unknown');
+        return `<div class="label-block" id="${kind}Block${i}">
+          <input type="text" id="${kind}Name${i}" value="${escapeHtml(item.name)}" data-old="${escapeHtml(item.name)}" />
+          <div class="muted count">${item.item_count || 0} items</div>
+          <div class="label-actions">
+            <button type="button" class="good" data-save-label="${kind}" data-i="${i}">Save</button>
+            <button type="button" data-delete-label="${kind}" data-i="${i}" ${locked ? 'disabled' : ''}>Delete</button>
+          </div>
+        </div>`;
+      }).join('');
+      $('content').innerHTML = `<div class="label-editor${purpose ? '' : ' gated'}" id="labelEditor">
+        <h3 id="${purpose ? 'h3-main-purpose' : 'h3-categories'}">${purpose ? 'Main purpose' : 'Categories'}
+          ${purpose ? '' : `<label id="catSaveWrap"><input type="checkbox" id="catSaveChk" /> Save</label><label id="catDeleteWrap"><input type="checkbox" id="catDeleteChk" /> Delete</label>`}
+        </h3>
+        <p class="hint">${purpose
+          ? 'Save renames it on every item. Delete moves those items to Unknown.'
+          : 'Save renames it on every item. Delete moves those items to Unknown / Uncategorized.'}</p>
+        ${body ? `<div class="label-grid" id="labelGrid">${body}</div>` : '<div class="empty">None yet</div>'}
+      </div>`;
+      $('content').querySelectorAll('[data-save-label]').forEach(btn => {
+        btn.addEventListener('click', () => saveLabel(kind, btn.dataset.i));
+      });
+      $('content').querySelectorAll('[data-delete-label]').forEach(btn => {
+        btn.addEventListener('click', () => deleteLabel(kind, btn.dataset.i));
+      });
+      if (!purpose) {
+        const editor = $('labelEditor');
+        const syncModes = () => {
+          editor.classList.toggle('show-save', !!$('catSaveChk')?.checked);
+          editor.classList.toggle('show-delete', !!$('catDeleteChk')?.checked);
+        };
+        $('catSaveChk')?.addEventListener('change', syncModes);
+        $('catDeleteChk')?.addEventListener('change', syncModes);
+      }
+      showPager();
+    }
+    async function saveLabel(kind, index) {
+      const input = $(`${kind}Name${index}`);
+      const oldName = input?.dataset.old || '';
+      const newName = (input?.value || '').trim();
+      if (!newName) return toast('Name required', 'warn');
+      const path = kind === 'purpose' ? '/api/main-purposes' : '/api/categories';
+      try {
+        const r = await api(path, { method: 'PATCH', body: JSON.stringify({ name: oldName, new_name: newName }) });
+        toast(`Saved “${r.name}” · ${r.updated || 0} items`);
+        await loadMeta();
+        await loadView();
+      } catch (err) { toast(err.message, 'warn'); }
+    }
+    async function deleteLabel(kind, index) {
+      const input = $(`${kind}Name${index}`);
+      const name = input?.dataset.old || '';
+      const fallback = kind === 'purpose' ? 'Unknown' : 'Unknown / Uncategorized';
+      if (!confirm(`Delete “${name}”? Items move to ${fallback}.`)) return;
+      const path = kind === 'purpose' ? '/api/main-purposes' : '/api/categories';
+      try {
+        const r = await api(path, { method: 'DELETE', body: JSON.stringify({ name }) });
+        toast(`Deleted “${r.deleted}” · ${r.moved || 0} items moved`);
+        await loadMeta();
+        await loadView();
+      } catch (err) { toast(err.message, 'warn'); }
+    }
+    async function loadPhotoGallery() {
+      const data = await api(`/api/groups/by-item-name?${qs(filtersBase())}`);
+      state.total = data.total || 0;
+      $('resultInfo').textContent = `${data.total} photos · newest purchase first`;
+      const tiles = (data.groups || []).map(g => {
+        const src = g.sample_item_id ? `/api/image/${g.sample_item_id}` : '';
+        return `<button type="button" class="photo-tile" data-key="${escapeHtml(g.group_key)}" data-label="${escapeHtml(g.name || '')}">
+          <img src="${escapeHtml(src)}" alt="" />
+          <div class="cap">
+            <div>Avg <b>${money(g.average_cost)}</b></div>
+            <div>Last <b>${money(g.last_price)}</b></div>
+            <div class="muted">${escapeHtml(g.last_date || '')}</div>
+          </div>
+        </button>`;
+      }).join('');
+      $('content').innerHTML = `<div class="photo-grid" id="photoGrid">${tiles || '<div class="empty">No items</div>'}</div>`;
+      $('content').querySelectorAll('.photo-tile').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.view = 'by-item';
+          document.querySelectorAll('.tabs button').forEach(b => {
+            b.classList.toggle('active', b.dataset.view === 'by-item');
+          });
+          state.drill = { type: 'item-name', key: btn.dataset.key, label: btn.dataset.label };
+          loadView();
+        });
+      });
+      showPager();
+    }
+    async function loadByItem() {
+      const f = filtersBase();
+      // Identity = same main image (visual match, then image URL)
+      if (state.drill?.type === 'item-name') {
+        syncItemLayoutToggle(false);
+        syncEditCategoriesToggle(false);
+        syncEditPurposeToggle(false);
+        hideBulkCatBar();
+        await ensureItemNavKeys();
+        const data = await api(`/api/groups/by-item-name?${qs({
+          ...f,
+          group_key: state.drill.key,
+          limit: '',
+          offset: '',
+        })}`);
+        state.total = data.count || 0;
+        const label = data.name || state.drill.label || state.drill.key;
+        const st = data.stats || {};
+        const ni = currentItemNavIndex();
+        if (ni >= 0) state.itemNav[ni].label = label;
+        const navN = state.itemNav.length;
+        $('resultInfo').textContent =
+          `“${label}” · item ${ni >= 0 ? ni + 1 : '?'} / ${navN} · ${st.item_count || data.count || 0} lines · total ${money(st.total_cost)}`;
+        $('content').innerHTML = renderItemGroupDetail(data);
+        $('content').querySelectorAll('tr[data-order]').forEach(tr => {
+          tr.addEventListener('click', () => openOrder(tr.dataset.order));
+        });
+        $('content').querySelectorAll('[data-unmerge]').forEach(btn => {
+          btn.addEventListener('click', () => unmergePicture(data.group_key, btn.dataset.unmerge, btn.dataset.title || ''));
+        });
+        const currentTags = wireItemTags(data);
+        $('itemFieldsSave')?.addEventListener('click', () => saveItemFields(data.group_key, currentTags));
+        const prev = $('itemPrevBtn');
+        const next = $('itemNextBtn');
+        if (prev) prev.addEventListener('click', () => goItemNav(-1));
+        if (next) next.addEventListener('click', () => goItemNav(1));
+        showPager();
+        return;
+      }
+
+      // Load page of groups + full key list for navigation
+      const [data, keysData] = await Promise.all([
+        api(`/api/groups/by-item-name?${qs(f)}`),
+        api(`/api/groups/by-item-name/keys?${qs({ ...f, limit: '', offset: '' })}`),
+      ]);
+      state.total = data.total || 0;
+      state.itemNav = (keysData.keys || []).map(k => ({
+        key: k.key,
+        label: k.label || k.key,
+      }));
+      const layout = state.itemLayout === 'list' ? 'list' : 'cards';
+      const editCat = !!state.editCategories;
+      const editPurpose = !!state.editPurposes;
+      $('resultInfo').textContent =
+        `${data.total} item identities · nav ${state.itemNav.length} total`;
+      syncItemLayoutToggle(true, layout);
+      syncEditCategoriesToggle(true);
+      syncEditPurposeToggle(true);
+
+      const groups = data.groups || [];
+      const selCount = state.selectedGroupKeys.size;
+
+      // Multi-select / merge / category bar — fixed at top (does not scroll)
+      renderBulkCatBar({
+        show: groups.length > 0,
+        layout,
+        groups,
+        selCount,
+        editCat,
+        editPurpose,
+      });
+
+      let body = '';
+      if (!groups.length) {
+        body = '<div class="empty">No groups</div>';
+      } else if (layout === 'list') {
+        body = `
+          <div class="item-list">
+            ${groups.map(g => {
+          const thumb = g.sample_item_id
+            ? `/api/image/${g.sample_item_id}`
+            : (g.sample_image_url || '');
+          const cat = g.sample_category || 'Unknown / Uncategorized';
+          const purpose = g.sample_main_purpose || 'Unknown';
+          const checked = state.selectedGroupKeys.has(g.group_key);
+          const checkCell =
+            `<input type="checkbox" class="list-group-sel" data-group-key="${escapeHtml(g.group_key)}" ${checked ? 'checked' : ''} title="Select for merge / multi category" />`;
+          const midExtra = editCat
+            ? `<div class="cat-edit-row" style="margin-top:8px">
+                <label style="margin:0;font-size:.72rem">Single category change</label>
+                <div class="inline-edit">
+                  <select class="list-group-cat" data-group-key="${escapeHtml(g.group_key)}">
+                    ${categoryOptionsHtml(cat)}
+                  </select>
+                  <button type="button" class="good list-group-cat-save"
+                    data-group-key="${escapeHtml(g.group_key)}">Save</button>
+                </div>
+              </div>`
+            : '';
+          const purposeExtra = editPurpose
+            ? `<div class="cat-edit-row purpose-edit-row" style="margin-top:8px">
+                <label style="margin:0;font-size:.72rem">Single purpose change</label>
+                <div class="inline-edit">
+                  <select class="list-group-purpose" data-group-key="${escapeHtml(g.group_key)}">
+                    ${purposeOptionsHtml(purpose)}
+                  </select>
+                  <button type="button" class="good list-group-purpose-save"
+                    data-group-key="${escapeHtml(g.group_key)}">Save</button>
+                </div>
+              </div>`
+            : '';
+          const imgAttr = escapeHtml(g.sample_image_url_downloaded || g.sample_image_url || '');
+          return `
+          <div class="item-list-row ${checked ? 'selected-row' : ''}">
+            ${checkCell}
+            <div class="row-open-btns">
+              <button class="primary open-group" data-key="${escapeHtml(g.group_key)}" data-label="${escapeHtml(g.name || '')}">Open</button>
+              <button type="button" class="search-web-btn" title="AliExpress text search + Search by image"
+                data-name="${escapeHtml(g.name || g.order_title || '')}"
+                data-image-url="${imgAttr}"
+                data-item-id="${g.sample_item_id || ''}">Search</button>
+            </div>
+            <div class="thumb thumb-select" role="button" tabindex="0" title="Click to select"
+              data-group-key="${escapeHtml(g.group_key)}"
+              style="background-image:url('${escapeHtml(thumb)}')">
+              ${thumb ? '' : '<div class="placeholder">no img</div>'}
+            </div>
+            <div>
+              <div class="title">${escapeHtml(g.name || g.order_title || '(untitled)')}</div>
+              <div class="meta">
+                <div><b>${g.item_count}</b> lines · <b>${g.order_count}</b> orders · ${money(g.total_cost ?? g.line_total_sum)}</div>
+                <div>${escapeHtml(g.first_date || '')} → ${escapeHtml(g.last_date || '')}</div>
+              </div>
+              <div class="chips" style="margin-top:6px">
+                <span class="chip">${escapeHtml(cat)}</span>
+                <span class="chip user" title="Main Purpose">Purpose: ${escapeHtml(purpose)}</span>
+                <span class="chip user">item + image</span>
+              </div>
+              ${midExtra}
+              ${purposeExtra}
+            </div>
+            <div class="right-col">
+              <div class="muted" style="font-size:.72rem;margin-bottom:4px">Statistics (after discount)</div>
+              ${itemStatsCardsHtml(groupStatsFromListRow(g), { compact: true })}
+            </div>
+          </div>`;
+        }).join('')}
+          </div>`;
+      } else {
+        body = `<div class="grid">${groups.map(g => {
+          const cat = g.sample_category || 'Uncategorized';
+          const purpose = g.sample_main_purpose || 'Unknown';
+          const imgAttr = escapeHtml(g.sample_image_url_downloaded || g.sample_image_url || '');
+          return `
+          <div class="card ${state.selectedGroupKeys.has(g.group_key) ? 'selected' : ''}">
+            <div class="thumb thumb-select" role="button" tabindex="0" title="Click to select"
+              data-group-key="${escapeHtml(g.group_key)}"
+              style="background-image:url('${g.sample_item_id ? `/api/image/${g.sample_item_id}` : (g.sample_image_url || '')}')">
+              ${g.sample_item_id || g.sample_image_url ? '' : '<div class="placeholder">group</div>'}
+            </div>
+            <div class="card-body">
+              <div class="card-actions" style="margin-top:0">
+                <button class="primary open-group" data-key="${escapeHtml(g.group_key)}" data-label="${escapeHtml(g.name || '')}">Open</button>
+                <button type="button" class="search-web-btn" title="AliExpress text search + Search by image"
+                  data-name="${escapeHtml(g.name || g.order_title || '')}"
+                  data-image-url="${imgAttr}"
+                  data-item-id="${g.sample_item_id || ''}">Search</button>
+                <label style="display:flex;gap:6px;align-items:center;font-size:.78rem;margin-left:auto">
+                  <input type="checkbox" class="list-group-sel" data-group-key="${escapeHtml(g.group_key)}"
+                    ${state.selectedGroupKeys.has(g.group_key) ? 'checked' : ''} />
+                  Select
+                </label>
+              </div>
+              <div class="title">${escapeHtml(g.name || g.order_title || '(untitled)')}</div>
+              <div class="meta">
+                <div><b>${g.item_count}</b> lines · <b>${g.order_count}</b> orders</div>
+                <div>Line total ${money(g.total_cost ?? g.line_total_sum)}</div>
+                <div>${escapeHtml(g.first_date || '')} → ${escapeHtml(g.last_date || '')}</div>
+              </div>
+              <div class="chips">
+                <span class="chip">${escapeHtml(cat)}</span>
+                <span class="chip user" title="Main Purpose">Purpose: ${escapeHtml(purpose)}</span>
+                <span class="chip user">item + image</span>
+              </div>
+              ${editCat ? `
+              <div class="cat-edit-row" style="margin-top:8px">
+                <select class="list-group-cat" data-group-key="${escapeHtml(g.group_key)}">
+                  ${categoryOptionsHtml(cat)}
+                </select>
+                <button type="button" class="good list-group-cat-save" style="margin-top:6px"
+                  data-group-key="${escapeHtml(g.group_key)}">Save category</button>
+              </div>` : ''}
+              ${editPurpose ? `
+              <div class="cat-edit-row purpose-edit-row" style="margin-top:8px">
+                <select class="list-group-purpose" data-group-key="${escapeHtml(g.group_key)}">
+                  ${purposeOptionsHtml(purpose)}
+                </select>
+                <button type="button" class="good list-group-purpose-save" style="margin-top:6px"
+                  data-group-key="${escapeHtml(g.group_key)}">Save purpose</button>
+              </div>` : ''}
+            </div>
+          </div>`;
+        }).join('')}</div>`;
+      }
+
+      $('content').innerHTML = body;
+      $('content').querySelectorAll('.open-group').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.drill = { type: 'item-name', key: btn.dataset.key, label: btn.dataset.label };
+          loadView();
+        });
+      });
+      $('content').querySelectorAll('.search-web-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openItemSearchTabs({
+            name: btn.dataset.name || '',
+            imageUrl: btn.dataset.imageUrl || '',
+            itemId: btn.dataset.itemId || '',
+          });
+        });
+      });
+      wireThumbSelect();
+      wireBulkCatBar(groups);
+      // Single-row category save
+      $('content').querySelectorAll('.list-group-cat-save').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const gk = btn.dataset.groupKey;
+          const sel = btn.closest('.cat-edit-row')?.querySelector('select.list-group-cat')
+            || btn.parentElement?.querySelector('select.list-group-cat');
+          const cat = (sel?.value || '').trim();
+          if (!cat) return toast('Pick a category');
+          try {
+            const r = await api('/api/items/bulk-category', {
+              method: 'POST',
+              body: JSON.stringify({ group_key: gk, category: cat }),
+            });
+            toast(`Category “${r.category}” · ${r.updated} lines`);
+            await loadMeta();
+            await loadView();
+          } catch (err) { toast(err.message); }
+        });
+      });
+      $('content').querySelectorAll('.list-group-purpose-save').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const gk = btn.dataset.groupKey;
+          const sel = btn.closest('.purpose-edit-row')?.querySelector('select.list-group-purpose');
+          await saveGroupField(gk, 'purpose', sel?.value);
+        });
+      });
+      showPager();
+    }
+
+    function hideBulkCatBar() {
+      const host = $('bulkCatBarHost');
+      if (!host) return;
+      host.classList.remove('visible');
+      host.innerHTML = '';
+      host.style.display = 'none';
+    }
+
+    function renderBulkCatBar({ show, layout, groups, selCount, editCat, editPurpose }) {
+      const host = $('bulkCatBarHost');
+      if (!host) return;
+      if (!show) {
+        hideBulkCatBar();
+        return;
+      }
+      const n = groups?.length || 0;
+      const allOnPage = selCount && n && selCount === n;
+      host.style.display = 'block';
+      host.classList.add('visible');
+      const catBlock = editCat ? `
+          <div class="bulk-cat-bar">
+            <div>
+              <label>Category for multi-select</label>
+              <select id="listBulkCategory">${categoryOptionsHtml('')}</select>
+            </div>
+            <div>
+              <label>Or new category</label>
+              <input type="text" id="listBulkCategoryNew" placeholder="New category…" />
+            </div>
+            <button type="button" class="good" id="listBulkCategoryApply">Apply category</button>
+          </div>` : '';
+      const purposeBlock = editPurpose ? `
+          <div class="bulk-cat-bar">
+            <div>
+              <label>Main purpose for multi-select</label>
+              <select id="listBulkPurpose">${purposeOptionsHtml('')}</select>
+            </div>
+            <div>
+              <label>Or new purpose</label>
+              <input type="text" id="listBulkPurposeNew" placeholder="New main purpose…" />
+            </div>
+            <button type="button" class="good" id="listBulkPurposeApply">Apply purpose</button>
+          </div>` : '';
+      host.innerHTML = `
+        <div class="bulk-cat-toolbar">
+          <div class="sel-meta">
+            <label>
+              <input type="checkbox" id="listSelectAllChk" ${allOnPage ? 'checked' : ''} />
+              Select all on page
+            </label>
+            <span class="muted" id="listSelCount">${selCount} selected</span>
+            <button type="button" class="primary" id="listMergeBtn"
+              title="Combine selected name+image identities into one item">Merge selected</button>
+          </div>
+          ${catBlock}
+          ${purposeBlock}
+          <span class="hint" style="margin:0;width:100%">
+            Sorted by name · click image to select · <b>Search</b> = AliExpress text + Search by image ·
+            <b>Merge</b> combines duplicate identities
+            ${editCat ? ' · <b>Edit categories</b> on for multi-category apply' : ''}
+            ${editPurpose ? ' · <b>Edit main purpose</b> on for multi-purpose apply' : ''}
+          </span>
+        </div>`;
+    }
+
+    /** Spaces → hyphens for AE wholesale path segment. */
+    function aliexpressWholesaleSlug(name) {
+      return String(name || '')
+        .trim()
+        .replace(/\s+/g, '-')
+        // strip chars that break path URLs; keep letters/numbers/hyphen/unicode
+        .replace(/[?#%<>"{}|\\^`\[\]\n\r\t]+/g, '')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    }
+
+    function aliexpressTextSearchUrl(name) {
+      const slug = aliexpressWholesaleSlug(name);
+      if (!slug) return null;
+      // https://www.aliexpress.us/w/wholesale-{item-name}.html?spm=a2g0o.productlist.search.0
+      return `https://www.aliexpress.us/w/wholesale-${slug}.html?spm=a2g0o.productlist.search.0`;
+    }
+
+    function resolvePublicImageUrl(imageUrl) {
+      let remote = (imageUrl || '').trim();
+      if (!remote) return '';
+      if (remote.startsWith('//')) remote = 'https:' + remote;
+      if (!/^https?:\/\//i.test(remote)) return '';
+      // localhost / local API cannot be fetched by AliExpress servers
+      if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/)/i.test(remote)) return '';
+      return remote;
+    }
+
+    function aliexpressImageSearchUrl(imageUrl) {
+      const remote = resolvePublicImageUrl(imageUrl);
+      if (!remote) return null;
+      // AliExpress "Search by image" — public CDN image URL via imageAddress
+      return 'https://www.aliexpress.us/p/image-search/index.html?imageAddress='
+        + encodeURIComponent(remote);
+    }
+
+    function openItemSearchTabs({ name, imageUrl, itemId }) {
+      const title = (name || '').trim();
+      const textUrl = aliexpressTextSearchUrl(title);
+      if (textUrl) {
+        window.open(textUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        toast('No item name for AliExpress text search', 'warn');
+      }
+
+      const imageSearchUrl = aliexpressImageSearchUrl(imageUrl);
+      if (imageSearchUrl) {
+        window.open(imageSearchUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        // Open AliExpress Search-by-image landing page so user can upload if no public CDN URL
+        window.open(
+          'https://www.aliexpress.us/p/image-search/index.html',
+          '_blank',
+          'noopener,noreferrer'
+        );
+        toast(
+          itemId
+            ? 'No public image URL for Search by image — opened AliExpress image search page'
+            : 'No image URL — opened AliExpress image search page',
+          'warn'
+        );
+      }
+    }
+
+    function setGroupSelected(gk, selected) {
+      if (!gk) return;
+      if (selected) state.selectedGroupKeys.add(gk);
+      else state.selectedGroupKeys.delete(gk);
+      document.querySelectorAll('.list-group-sel').forEach(cb => {
+        if (cb.dataset.groupKey !== gk) return;
+        cb.checked = !!selected;
+        const row = cb.closest('.item-list-row') || cb.closest('.card');
+        if (row) {
+          row.classList.toggle('selected-row', !!selected);
           row.classList.toggle('selected', !!selected);
         }
       });

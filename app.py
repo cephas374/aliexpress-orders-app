@@ -1,3 +1,1340 @@
+"""
+AliExpress Orders HTML5 app — Flask API + static UI.
+
+Tabs / group views:
+  - By Item Name (display_name or title; rename per line item)
+  - By Order ID
+  - By Month / Year
+  - By Category (auto or manual)
+  - Refunds
+"""
+from __future__ import annotations
+
+import mimetypes
+import sqlite3
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+
+from config import (
+    DB_PATH,
+    HOST,
+    IMPORT_ROOT,
+    MEDIA_ROOT,
+    ORDER_IMAGES_DIR,
+    PORT,
+    STATIC_DIR,
+)
+from db import (
+    connect,
+    ensure_category,
+    ensure_schema,
+    item_display_expr,
+    item_group_expr,
+    merge_item_groups,
+    unmerge_picture,
+    rows_to_dicts,
+    tags_for_items,
+    all_tag_names,
+    set_item_tags,
+)
+
+app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+
+
+def get_db():
+    # Empty DB is OK (fresh scrape workflow). Creates schema if missing.
+    conn = connect()
+    ensure_schema(conn)
+    return conn
+
+
+def common_filters(prefix_orders: str = "o", prefix_items: str = "i"):
+    q = (request.args.get("q") or "").strip()
+    category = (request.args.get("category") or "").strip()
+    main_purpose = (request.args.get("main_purpose") or "").strip()
+    status = (request.args.get("status") or "").strip()
+    date_from = (request.args.get("date_from") or "").strip()
+    date_to = (request.args.get("date_to") or "").strip()
+    uncategorized = request.args.get("uncategorized") == "1"
+    has_refund = request.args.get("has_refund")
+    return {
+        "q": q,
+        "category": category,
+        "main_purpose": main_purpose,
+        "status": status,
+        "date_from": date_from,
+        "date_to": date_to,
+        "uncategorized": uncategorized,
+        "has_refund": has_refund,
+        "prefix_orders": prefix_orders,
+        "prefix_items": prefix_items,
+    }
+
+
+def apply_item_filters(f: dict) -> tuple[list[str], list]:
+    o, i = f["prefix_orders"], f["prefix_items"]
+    where = ["1=1"]
+    params: list = []
+    if f["q"]:
+        where.append(
+            f"""(
+            IFNULL({i}.title,'') LIKE ? OR IFNULL({i}.display_name,'') LIKE ?
+            OR IFNULL({i}.product_id,'') LIKE ? OR {i}.order_id LIKE ?
+            OR IFNULL({o}.store,'') LIKE ?
+            )"""
+        )
+        like = f"%{f['q']}%"
+        params.extend([like, like, like, like, like])
+    if f["category"]:
+        where.append(f"{i}.category = ?")
+        params.append(f["category"])
+    if f.get("main_purpose"):
+        where.append(
+            f"COALESCE(NULLIF(TRIM({i}.main_purpose),''), 'Unknown') = ?"
+        )
+        params.append(f["main_purpose"])
+    if f["uncategorized"]:
+        where.append(
+            f"({i}.category IS NULL OR {i}.category='' OR {i}.category='Unknown / Uncategorized' OR {i}.category='Other')"
+        )
+    if f["status"]:
+        where.append(f"IFNULL({o}.status,'') = ?")
+        params.append(f["status"])
+    if f["date_from"]:
+        where.append(f"{o}.order_date >= ?")
+        params.append(f["date_from"])
+    if f["date_to"]:
+        where.append(f"{o}.order_date <= ?")
+        params.append(f["date_to"])
+    if f["has_refund"] == "1":
+        where.append(
+            f"(COALESCE({o}.refund_amount_total,0) > 0 OR EXISTS (SELECT 1 FROM refunds r WHERE r.order_id={o}.order_id))"
+        )
+    elif f["has_refund"] == "0":
+        where.append(
+            f"(COALESCE({o}.refund_amount_total,0) = 0 AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.order_id={o}.order_id))"
+        )
+    return where, params
+
+
+@app.get("/")
+def index():
+    return send_from_directory(STATIC_DIR, "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return jsonify(
+        {
+            "ok": True,
+            "db": str(DB_PATH),
+            "exists": DB_PATH.exists(),
+            "media_root": str(MEDIA_ROOT),
+            "order_images_dir": str(ORDER_IMAGES_DIR),
+            "import_root": str(IMPORT_ROOT),
+        }
+    )
+
+
+@app.get("/api/stats")
+def stats():
+    conn = get_db()
+    cur = conn.cursor()
+    out = {
+        "orders": cur.execute("SELECT COUNT(*) c FROM orders").fetchone()["c"],
+        "items": cur.execute("SELECT COUNT(*) c FROM items").fetchone()["c"],
+        "categories": cur.execute("SELECT COUNT(*) c FROM categories").fetchone()["c"],
+        "refunds": cur.execute("SELECT COUNT(*) c FROM refunds").fetchone()["c"],
+        "date_min": cur.execute(
+            "SELECT MIN(order_date) d FROM orders WHERE order_date IS NOT NULL AND order_date != ''"
+        ).fetchone()["d"],
+        "date_max": cur.execute(
+            "SELECT MAX(order_date) d FROM orders WHERE order_date IS NOT NULL AND order_date != ''"
+        ).fetchone()["d"],
+        "total_spend": cur.execute(
+            "SELECT ROUND(COALESCE(SUM(order_total),0),2) s FROM orders"
+        ).fetchone()["s"],
+        "total_refunds": cur.execute(
+            "SELECT ROUND(COALESCE(SUM(refund_amount),0),2) s FROM refunds"
+        ).fetchone()["s"],
+        "user_categories": cur.execute(
+            "SELECT COUNT(*) c FROM categories WHERE COALESCE(user_created,0)=1"
+        ).fetchone()["c"],
+        "renamed_items": cur.execute(
+            "SELECT COUNT(*) c FROM items WHERE display_name IS NOT NULL AND TRIM(display_name) != ''"
+        ).fetchone()["c"],
+        "item_identities": cur.execute(
+            "SELECT COUNT(DISTINCT group_key) c FROM items WHERE group_key IS NOT NULL AND group_key != ''"
+        ).fetchone()["c"],
+        "order_page_titles": cur.execute(
+            "SELECT COUNT(*) c FROM items WHERE title_source LIKE 'order_page%'"
+        ).fetchone()["c"],
+    }
+    out["by_status"] = rows_to_dicts(
+        cur.execute(
+            """
+            SELECT COALESCE(status,'(none)') AS status, COUNT(*) AS order_count
+            FROM orders GROUP BY status ORDER BY order_count DESC
+            """
+        ).fetchall()
+    )
+    conn.close()
+    return jsonify(out)
+
+
+def _label_items(conn, column: str) -> dict[str, list]:
+    """Grouped app items under a category or main purpose name."""
+    expr = item_group_expr("i")
+    name = item_display_expr("i")
+    label = (
+        "COALESCE(NULLIF(TRIM(i.category), ''), 'Unknown / Uncategorized')"
+        if column == "category"
+        else "COALESCE(NULLIF(TRIM(i.main_purpose), ''), 'Unknown')"
+    )
+    rows = conn.execute(
+        f"""
+        SELECT {label} AS label,
+               {expr} AS group_key,
+               {name} AS name,
+               MIN(i.id) AS item_id
+        FROM items i
+        JOIN orders o ON o.order_id = i.order_id
+        GROUP BY label, {expr}
+        ORDER BY name COLLATE NOCASE
+        """
+    ).fetchall()
+    out: dict[str, list] = {}
+    for row in rows:
+        key = (row["label"] or "").casefold()
+        out.setdefault(key, []).append(
+            {
+                "item_id": row["item_id"],
+                "name": row["name"] or f"Item {row['item_id']}",
+                "group_key": row["group_key"],
+            }
+        )
+    return out
+
+
+def _attach_label_items(conn, rows: list[dict], column: str) -> None:
+    if request.args.get("items") != "1":
+        return
+    grouped = _label_items(conn, column)
+    for row in rows:
+        row["items"] = grouped.get((row.get("name") or "").casefold(), [])
+
+
+@app.get("/api/categories")
+def categories():
+    conn = get_db()
+    rows = rows_to_dicts(
+        conn.execute(
+            """
+            SELECT c.name,
+                   c.sort_order,
+                   COALESCE(c.user_created, 0) AS user_created,
+                   c.created_at,
+                   COALESCE(i.cnt, 0) AS item_count
+            FROM categories c
+            LEFT JOIN (
+                SELECT category, COUNT(*) cnt FROM items GROUP BY category
+            ) i ON i.category = c.name
+            ORDER BY c.sort_order, c.name
+            """
+        ).fetchall()
+    )
+    _attach_label_items(conn, rows, "category")
+    conn.close()
+    return jsonify(rows)
+
+
+@app.post("/api/categories")
+def add_category():
+    data = request.get_json(force=True, silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "name required"}), 400
+    conn = get_db()
+    try:
+        final = ensure_category(conn, name, user_created=True)
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "name": final})
+
+
+@app.get("/api/main-purposes")
+def main_purposes():
+    """Main Purpose values for the filter (catalog + usage counts)."""
+    from db import DEFAULT_MAIN_PURPOSE, ensure_main_purpose
+
+    conn = get_db()
+    ensure_main_purpose(conn, DEFAULT_MAIN_PURPOSE, user_created=False)
+    # Merge catalog table with item usage counts
+    rows = rows_to_dicts(
+        conn.execute(
+            """
+            SELECT p.name,
+                   p.sort_order,
+                   COALESCE(p.user_created, 0) AS user_created,
+                   COALESCE(i.cnt, 0) AS item_count
+            FROM main_purposes p
+            LEFT JOIN (
+                SELECT COALESCE(NULLIF(TRIM(main_purpose), ''), ?) AS name,
+                       COUNT(*) AS cnt
+                FROM items
+                GROUP BY COALESCE(NULLIF(TRIM(main_purpose), ''), ?)
+            ) i ON i.name = p.name COLLATE NOCASE
+            ORDER BY
+              CASE WHEN p.name = ? THEN 0 ELSE 1 END,
+              p.sort_order,
+              p.name
+            """,
+            (DEFAULT_MAIN_PURPOSE, DEFAULT_MAIN_PURPOSE, DEFAULT_MAIN_PURPOSE),
+        ).fetchall()
+    )
+    # Also include any item values not yet in the catalog
+    known = {r["name"].lower() for r in rows if r.get("name")}
+    extras = rows_to_dicts(
+        conn.execute(
+            """
+            SELECT COALESCE(NULLIF(TRIM(main_purpose), ''), ?) AS name,
+                   COUNT(*) AS item_count
+            FROM items
+            GROUP BY COALESCE(NULLIF(TRIM(main_purpose), ''), ?)
+            """,
+            (DEFAULT_MAIN_PURPOSE, DEFAULT_MAIN_PURPOSE),
+        ).fetchall()
+    )
+    for e in extras:
+        if e["name"] and e["name"].lower() not in known:
+            rows.append(
+                {
+                    "name": e["name"],
+                    "sort_order": 999,
+                    "user_created": 0,
+                    "item_count": e["item_count"],
+                }
+            )
+            ensure_main_purpose(conn, e["name"], user_created=False)
+    _attach_label_items(conn, rows, "purpose")
+    conn.commit()
+    conn.close()
+    if not rows:
+        rows = [{"name": DEFAULT_MAIN_PURPOSE, "item_count": 0, "sort_order": 0}]
+    return jsonify(rows)
+
+
+@app.post("/api/main-purposes")
+def add_main_purpose():
+    from db import ensure_main_purpose
+
+    data = request.get_json(force=True, silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "name required"}), 400
+    conn = get_db()
+    try:
+        final = ensure_main_purpose(conn, name, user_created=True)
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "name": final})
+
+
+def _rename_label(conn, table: str, column: str, old: str, new: str) -> dict:
+    old = (old or "").strip()
+    new = (new or "").strip()
+    if not old or not new:
+        raise ValueError("name and new_name required")
+    if old.casefold() == new.casefold():
+        return {"ok": True, "name": old, "updated": 0}
+    existing = conn.execute(
+        f"SELECT name FROM {table} WHERE name = ? COLLATE NOCASE",
+        (new,),
+    ).fetchone()
+    final = existing["name"] if existing else new
+    if not existing:
+        conn.execute(
+            f"UPDATE {table} SET name=? WHERE name = ? COLLATE NOCASE",
+            (final, old),
+        )
+    else:
+        conn.execute(
+            f"DELETE FROM {table} WHERE name = ? COLLATE NOCASE AND name != ?",
+            (old, final),
+        )
+    cur = conn.execute(
+        f"UPDATE items SET {column}=? WHERE {column} = ? COLLATE NOCASE",
+        (final, old),
+    )
+    return {"ok": True, "name": final, "updated": cur.rowcount}
+
+
+def _delete_label(conn, table: str, column: str, name: str, fallback: str) -> dict:
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("name required")
+    if name.casefold() == fallback.casefold():
+        raise ValueError(f"Cannot delete {fallback}")
+    cur = conn.execute(
+        f"UPDATE items SET {column}=? WHERE {column} = ? COLLATE NOCASE",
+        (fallback, name),
+    )
+    conn.execute(f"DELETE FROM {table} WHERE name = ? COLLATE NOCASE", (name,))
+    return {"ok": True, "deleted": name, "moved": cur.rowcount, "fallback": fallback}
+
+
+@app.patch("/api/categories")
+def rename_category():
+    data = request.get_json(force=True, silent=True) or {}
+    conn = get_db()
+    try:
+        result = _rename_label(conn, "categories", "category", data.get("name"), data.get("new_name"))
+        ensure_category(conn, result["name"], user_created=True)
+        conn.commit()
+        return jsonify(result)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    finally:
+        conn.close()
+
+
+@app.delete("/api/categories")
+def delete_category():
+    data = request.get_json(force=True, silent=True) or {}
+    conn = get_db()
+    try:
+        ensure_category(conn, "Unknown / Uncategorized", user_created=False)
+        result = _delete_label(
+            conn, "categories", "category", data.get("name"), "Unknown / Uncategorized"
+        )
+        conn.commit()
+        return jsonify(result)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    finally:
+        conn.close()
+
+
+@app.patch("/api/main-purposes")
+def rename_main_purpose():
+    from db import DEFAULT_MAIN_PURPOSE, ensure_main_purpose
+
+    data = request.get_json(force=True, silent=True) or {}
+    conn = get_db()
+    try:
+        result = _rename_label(
+            conn, "main_purposes", "main_purpose", data.get("name"), data.get("new_name")
+        )
+        ensure_main_purpose(conn, result["name"], user_created=True)
+        conn.commit()
+        return jsonify(result)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    finally:
+        conn.close()
+
+
+@app.delete("/api/main-purposes")
+def delete_main_purpose():
+    from db import DEFAULT_MAIN_PURPOSE, ensure_main_purpose
+
+    data = request.get_json(force=True, silent=True) or {}
+    conn = get_db()
+    try:
+        ensure_main_purpose(conn, DEFAULT_MAIN_PURPOSE, user_created=False)
+        result = _delete_label(
+            conn, "main_purposes", "main_purpose", data.get("name"), DEFAULT_MAIN_PURPOSE
+        )
+        conn.commit()
+        return jsonify(result)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    finally:
+        conn.close()
+
+
+def order_price_amounts(order_ids: list[str]) -> dict[str, dict]:
+    """Discount and subtotal dollars from the MCP price lines."""
+    ids = [str(i) for i in order_ids if i]
+    if not ids:
+        return {}
+    cache = Path.home() / ".config" / "aliexpress-mcp" / "cache.db"
+    if not cache.is_file():
+        return {}
+    conn = sqlite3.connect(cache)
+    try:
+        placeholders = ",".join("?" * len(ids))
+        rows = conn.execute(
+            f"""
+            SELECT order_id,
+                   SUM(CASE WHEN amount_cents < 0 THEN amount_cents ELSE 0 END) AS discount_cents,
+                   SUM(CASE WHEN key = 'subtotal' THEN amount_cents ELSE 0 END) AS subtotal_cents
+            FROM order_price_lines
+            WHERE order_id IN ({placeholders})
+            GROUP BY order_id
+            """,
+            ids,
+        ).fetchall()
+    finally:
+        conn.close()
+    out = {}
+    for order_id, discount_cents, subtotal_cents in rows:
+        out[order_id] = {
+            "discount_total": round(abs(discount_cents) / 100.0, 2) if discount_cents else None,
+            "subtotal_amount": round(subtotal_cents / 100.0, 2) if subtotal_cents else None,
+        }
+    return out
+
+
+def _to_float(v):
+    if v is None or v == "":
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def line_cost_after_discount(item: dict, order: dict | None = None) -> float | None:
+    """
+    Paid cost for a line after discount.
+    Prefer line_total; else prorate unit*qty by order discount/total when possible.
+    """
+    order = order or {}
+    lt = _to_float(item.get("line_total"))
+    if lt is not None:
+        return round(lt, 4)
+    unit = _to_float(item.get("unit_price"))
+    qty = _to_float(item.get("qty")) or 1.0
+    if unit is None:
+        return None
+    gross = unit * qty
+    order_total = _to_float(order.get("order_total"))
+    subtotal = _to_float(order.get("subtotal_est"))
+    discount = _to_float(order.get("discount_est"))
+    if order_total is not None and subtotal and subtotal > 0:
+        return round(gross * (order_total / subtotal), 4)
+    if discount is not None and subtotal and subtotal > 0:
+        return round(gross * max(0.0, 1.0 - (discount / subtotal)), 4)
+    return round(gross, 4)
+
+
+def unit_cost_after_discount(item: dict, order: dict | None = None) -> float | None:
+    paid = line_cost_after_discount(item, order)
+    if paid is None:
+        return None
+    qty = _to_float(item.get("qty")) or 1.0
+    if qty <= 0:
+        return None
+    return round(paid / qty, 4)
+
+
+def build_group_detail(items: list[dict]) -> dict:
+    """Stats + per-order breakdown for an item+image group (post-discount costs)."""
+    rows = []
+    for it in items:
+        order_meta = {
+            "order_total": it.get("order_total"),
+            "subtotal_est": it.get("subtotal_est"),
+            "discount_est": it.get("discount_est"),
+        }
+        line_paid = line_cost_after_discount(it, order_meta)
+        unit_paid = unit_cost_after_discount(it, order_meta)
+        qty = _to_float(it.get("qty")) or 1.0
+        rows.append(
+            {
+                **it,
+                "qty": qty,
+                "line_paid": line_paid,
+                "unit_paid": unit_paid,
+                "order_date": it.get("order_date"),
+            }
+        )
+
+    # chronological for first/last
+    dated = [r for r in rows if r.get("order_date")]
+    dated_asc = sorted(dated, key=lambda r: (r["order_date"] or "", r.get("id") or 0))
+    unit_vals = [r["unit_paid"] for r in rows if r["unit_paid"] is not None]
+    line_vals = [r["line_paid"] for r in rows if r["line_paid"] is not None]
+    first_unit = next(
+        (r["unit_paid"] for r in dated_asc if r["unit_paid"] is not None),
+        unit_vals[0] if unit_vals else None,
+    )
+    last_unit = next(
+        (r["unit_paid"] for r in reversed(dated_asc) if r["unit_paid"] is not None),
+        unit_vals[-1] if unit_vals else None,
+    )
+    first_date = dated_asc[0]["order_date"] if dated_asc else None
+    last_date = dated_asc[-1]["order_date"] if dated_asc else None
+
+    stats = {
+        "item_count": len(rows),
+        "order_count": len({r.get("order_id") for r in rows if r.get("order_id")}),
+        "total_qty": round(sum((_to_float(r.get("qty")) or 0) for r in rows), 2),
+        "total_cost": 0.0,
+        "average_cost": round(sum(unit_vals) / len(unit_vals), 2) if unit_vals else None,
+        "average_line_cost": round(sum(line_vals) / len(line_vals), 2) if line_vals else None,
+        "lowest": round(min(unit_vals), 2) if unit_vals else None,
+        "highest": round(max(unit_vals), 2) if unit_vals else None,
+        "first_price": round(first_unit, 2) if first_unit is not None else None,
+        "last_price": round(last_unit, 2) if last_unit is not None else None,
+        "first_date": first_date,
+        "last_date": last_date,
+        "refund_total": round(
+            sum(
+                {
+                    r.get("order_id"): _to_float(r.get("refund_amount_total")) or 0
+                    for r in rows
+                    if r.get("order_id")
+                }.values()
+            ),
+            2,
+        ),
+        "price_change": (
+            round(last_unit - first_unit, 2)
+            if first_unit is not None and last_unit is not None
+            else None
+        ),
+        "price_basis": "after_discount",
+    }
+
+    # Per-order aggregation (right panel)
+    by_order: dict[str, dict] = {}
+    for r in rows:
+        oid = r.get("order_id") or ""
+        if oid not in by_order:
+            by_order[oid] = {
+                "order_id": oid,
+                "order_date": r.get("order_date"),
+                "status": r.get("order_status"),
+                "store": r.get("order_store"),
+                "detail_url": r.get("order_detail_url"),
+                "order_total": r.get("order_total"),
+                "refund_amount_total": r.get("refund_amount_total"),
+                "line_count": 0,
+                "qty": 0.0,
+                "total_paid": 0.0,
+                "unit_prices": [],
+                "item_ids": [],
+            }
+        o = by_order[oid]
+        o["line_count"] += 1
+        o["qty"] += _to_float(r.get("qty")) or 0
+        if r["line_paid"] is not None:
+            o["total_paid"] += r["line_paid"]
+        if r["unit_paid"] is not None:
+            o["unit_prices"].append(r["unit_paid"])
+        o["item_ids"].append(r.get("id"))
+        if r.get("id") and not o.get("sample_item_id"):
+            o["sample_item_id"] = r.get("id")
+        # keep earliest date if mixed
+        if (r.get("order_date") or "") < (o.get("order_date") or "9999"):
+            o["order_date"] = r.get("order_date")
+
+    orders = []
+    for o in by_order.values():
+        ups = o.pop("unit_prices")
+        o["qty"] = round(o["qty"], 2)
+        o["total_paid"] = round(o["total_paid"], 2)
+        order_total = _to_float(o.get("order_total"))
+        o["avg_unit_paid"] = (
+            round(order_total / o["qty"], 2) if order_total is not None and o["qty"] else None
+        )
+        o["min_unit_paid"] = round(min(ups), 2) if ups else None
+        o["max_unit_paid"] = round(max(ups), 2) if ups else None
+        orders.append(o)
+    orders.sort(key=lambda x: (x.get("order_date") or "", x.get("order_id") or ""), reverse=True)
+    order_totals: list[float] = []
+    for order in orders:
+        amount = _to_float(order.get("order_total"))
+        if amount is not None:
+            order_totals.append(amount)
+    stats["total_cost"] = round(sum(order_totals), 2) if order_totals else 0.0
+    if stats["total_qty"]:
+        stats["average_cost"] = round(stats["total_cost"] / stats["total_qty"], 2)
+
+    # Category / main purpose at item+image group level: majority / first non-empty
+    from collections import Counter
+
+    cats = [r.get("category") for r in rows if (r.get("category") or "").strip()]
+    category = Counter(cats).most_common(1)[0][0] if cats else None
+
+    purposes = [
+        (r.get("main_purpose") or "").strip() or "Unknown"
+        for r in rows
+    ]
+    main_purpose = Counter(purposes).most_common(1)[0][0] if purposes else "Unknown"
+
+    sample = rows[0] if rows else {}
+    return {
+        "stats": stats,
+        "orders": orders,
+        "items": rows,
+        "category": category,
+        "main_purpose": main_purpose,
+        "sample_item_id": sample.get("id"),
+        "sample_image_url": sample.get("image_url") or sample.get("local_image_path"),
+        "item_ids": [r.get("id") for r in rows if r.get("id") is not None],
+    }
+
+
+@app.get("/api/groups/by-item-name")
+def group_by_item_name():
+    """
+    Group line items by identity = order-page name + order image.
+
+    Same title with different order-page images are separate groups.
+    Query param `group_key` expands a group; `name` kept as alias for key.
+    Expanded payload includes left-panel stats + right-panel order list
+    using costs after discount.
+    """
+    f = common_filters()
+    where, params = apply_item_filters(f)
+    where_sql = " AND ".join(where)
+    name_expr = item_display_expr("i")
+    group_expr = item_group_expr("i")
+    limit = min(int(request.args.get("limit") or 80), 300)
+    offset = max(int(request.args.get("offset") or 0), 0)
+    expand = (request.args.get("group_key") or request.args.get("name") or "").strip()
+    sort = (request.args.get("sort") or "date_desc").strip()
+
+    order_sql = {
+        "count_desc": "item_count DESC, name COLLATE NOCASE ASC",
+        "count_asc": "item_count ASC, name COLLATE NOCASE ASC",
+        "spend_desc": "line_total_sum DESC, name COLLATE NOCASE ASC",
+        "spend_asc": "line_total_sum ASC, name COLLATE NOCASE ASC",
+        "name_asc": "name COLLATE NOCASE ASC",
+        "name_desc": "name COLLATE NOCASE DESC",
+        "date_desc": "last_date DESC, name COLLATE NOCASE ASC",
+        "date_asc": "first_date ASC, name COLLATE NOCASE ASC",
+        "image": "MAX(i.image_id) IS NULL, MAX(i.image_id), MAX(i.image_key), last_date DESC",
+    }.get(sort, "last_date DESC, name COLLATE NOCASE ASC")
+
+    conn = get_db()
+    if expand:
+        items = rows_to_dicts(
+            conn.execute(
+                f"""
+                SELECT i.*, o.order_date, o.status AS order_status, o.store AS order_store,
+                       o.order_total, o.subtotal_est, o.discount_est,
+                       o.detail_url AS order_detail_url,
+                       o.refund_amount_total, {name_expr} AS effective_name,
+                       {group_expr} AS group_key_eff
+                FROM items i
+                JOIN orders o ON o.order_id = i.order_id
+                WHERE {where_sql} AND {group_expr} = ?
+                ORDER BY o.order_date ASC, i.id ASC
+                """,
+                params + [expand],
+            ).fetchall()
+        )
+        label = items[0]["effective_name"] if items else expand
+        if not items and expand:
+            alt = conn.execute(
+                f"""
+                SELECT {group_expr} AS g
+                FROM items i
+                JOIN orders o ON o.order_id = i.order_id
+                WHERE i.group_key = ? OR ('img:' || i.image_id) = ?
+                LIMIT 1
+                """,
+                (expand, expand),
+            ).fetchone()
+            if alt and alt["g"] and alt["g"] != expand:
+                items = rows_to_dicts(
+                    conn.execute(
+                        f"""
+                        SELECT i.*, o.order_date, o.status AS order_status, o.store AS order_store,
+                               o.order_total, o.subtotal_est, o.discount_est,
+                               o.detail_url AS order_detail_url,
+                               o.refund_amount_total, {name_expr} AS effective_name,
+                               {group_expr} AS group_key_eff
+                        FROM items i
+                        JOIN orders o ON o.order_id = i.order_id
+                        WHERE {where_sql} AND {group_expr} = ?
+                        ORDER BY o.order_date ASC, i.id ASC
+                        """,
+                        params + [alt["g"]],
+                    ).fetchall()
+                )
+                expand = alt["g"]
+                label = items[0]["effective_name"] if items else expand
+        detail = build_group_detail(items)
+        pictures = pictures_in_group(items, expand)
+        item_ids = [int(it["id"]) for it in items if it.get("id")]
+        tags = tags_for_items(conn, item_ids)
+        known_tags = all_tag_names(conn)
+        amounts = order_price_amounts([o.get("order_id") for o in detail.get("orders") or []])
+        for order in detail.get("orders") or []:
+            extra = amounts.get(order.get("order_id")) or {}
+            order["discount_total"] = extra.get("discount_total")
+            order["subtotal_amount"] = extra.get("subtotal_amount")
+        conn.close()
+        return jsonify(
+            {
+                "group_key": expand,
+                "name": label,
+                "count": len(items),
+                "pictures": pictures,
+                "tags": tags,
+                "known_tags": known_tags,
+                **detail,
+            }
+        )
+
+    total = conn.execute(
+        f"""
+        SELECT COUNT(*) c FROM (
+            SELECT 1
+            FROM items i
+            JOIN orders o ON o.order_id = i.order_id
+            WHERE {where_sql}
+            GROUP BY {group_expr}
+        )
+        """,
+        params,
+    ).fetchone()["c"]
+
+    # Paid line cost after discount (prefer line_total)
+    paid_line = (
+        "COALESCE(i.line_total, i.unit_price * COALESCE(i.qty, 1))"
+    )
+    unit_paid = f"(({paid_line}) * 1.0 / COALESCE(i.qty, 1))"
+    groups = rows_to_dicts(
+        conn.execute(
+            f"""
+            SELECT {group_expr} AS group_key,
+                   {name_expr} AS name,
+                   MAX(i.order_title) AS order_title,
+                   MAX(i.image_key) AS image_key,
+                   COUNT(*) AS item_count,
+                   COUNT(DISTINCT i.order_id) AS order_count,
+                   ROUND(COALESCE(SUM({paid_line}),0),2) AS line_total_sum,
+                   ROUND(COALESCE(SUM({paid_line}),0),2) AS total_cost,
+                   ROUND(COALESCE(SUM(COALESCE(i.qty,1)),0),2) AS total_qty,
+                   ROUND(
+                     COALESCE(SUM({paid_line}),0) * 1.0
+                     / NULLIF(SUM(COALESCE(i.qty,1)), 0),
+                   2) AS average_cost,
+                   ROUND(
+                     COALESCE(SUM({paid_line}),0) * 1.0
+                     / NULLIF(COUNT(*), 0),
+                   2) AS average_line_cost,
+                   ROUND(MIN({unit_paid}),2) AS lowest,
+                   ROUND(MAX({unit_paid}),2) AS highest,
+                   ROUND(COALESCE(SUM(i.unit_price * COALESCE(i.qty,1)),0),2) AS qty_value,
+                   MIN(o.order_date) AS first_date,
+                   MAX(o.order_date) AS last_date,
+                   COALESCE(MAX(CASE WHEN i.image_id IS NOT NULL THEN i.id END), MAX(i.id)) AS sample_item_id,
+                   MAX(i.image_url) AS sample_image_url,
+                   MAX(i.image_url_downloaded) AS sample_image_url_downloaded,
+                   MAX(i.category) AS sample_category,
+                   MAX(COALESCE(NULLIF(TRIM(i.main_purpose), ''), 'Unknown')) AS sample_main_purpose,
+                   MAX(i.product_id) AS sample_product_id,
+                   MAX(i.product_url) AS sample_product_url
+            FROM items i
+            JOIN orders o ON o.order_id = i.order_id
+            WHERE {where_sql}
+            GROUP BY {group_expr}
+            ORDER BY {order_sql}
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset],
+        ).fetchall()
+    )
+    # first_price / last_price by order date (per group on this page)
+    for g in groups:
+        gk = g["group_key"]
+        priced = conn.execute(
+            f"""
+            SELECT o.order_id, o.order_date, o.order_total,
+                   SUM(COALESCE(i.qty, 1)) AS qty
+            FROM items i
+            JOIN orders o ON o.order_id = i.order_id
+            WHERE {where_sql} AND {group_expr} = ?
+            GROUP BY o.order_id
+            ORDER BY o.order_date ASC
+            """,
+            params + [gk],
+        ).fetchall()
+        if priced:
+            first = priced[0]
+            last = priced[-1]
+            qty_sum = sum((_to_float(row["qty"]) or 0) for row in priced)
+            total_orders = sum(
+                v for row in priced if (v := _to_float(row["order_total"])) is not None
+            )
+            g["first_date"] = first["order_date"] or g.get("first_date")
+            g["last_date"] = last["order_date"] or g.get("last_date")
+            g["first_price"] = (
+                round(float(first["order_total"]) / float(first["qty"]), 2)
+                if first["order_total"] is not None and first["qty"]
+                else None
+            )
+            g["last_price"] = (
+                round(float(last["order_total"]) / float(last["qty"]), 2)
+                if last["order_total"] is not None and last["qty"]
+                else None
+            )
+            if qty_sum:
+                g["average_cost"] = round(total_orders / qty_sum, 2)
+        else:
+            g["first_price"] = None
+            g["last_price"] = None
+    conn.close()
+    return jsonify(
+        {
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "groups": groups,
+            "identity_rule": "same_main_image",
+        }
+    )
+
+
+@app.get("/api/groups/by-item-name/keys")
+def group_by_item_name_keys():
+    """All group keys matching filters (for full item prev/next navigation)."""
+    f = common_filters()
+    where, params = apply_item_filters(f)
+    where_sql = " AND ".join(where)
+    name_expr = item_display_expr("i")
+    group_expr = item_group_expr("i")
+    sort = (request.args.get("sort") or "date_desc").strip()
+    order_sql = {
+        "count_desc": "item_count DESC, name COLLATE NOCASE ASC",
+        "count_asc": "item_count ASC, name COLLATE NOCASE ASC",
+        "spend_desc": "line_total_sum DESC, name COLLATE NOCASE ASC",
+        "spend_asc": "line_total_sum ASC, name COLLATE NOCASE ASC",
+        "name_asc": "name COLLATE NOCASE ASC",
+        "name_desc": "name COLLATE NOCASE DESC",
+        "date_desc": "last_date DESC, name COLLATE NOCASE ASC",
+        "date_asc": "first_date ASC, name COLLATE NOCASE ASC",
+        "image": "MAX(i.image_id) IS NULL, MAX(i.image_id), MAX(i.image_key), last_date DESC",
+    }.get(sort, "last_date DESC, name COLLATE NOCASE ASC")
+
+    conn = get_db()
+    rows = rows_to_dicts(
+        conn.execute(
+            f"""
+            SELECT {group_expr} AS group_key,
+                   {name_expr} AS name,
+                   COUNT(*) AS item_count,
+                   ROUND(COALESCE(SUM(COALESCE(i.line_total, i.unit_price * COALESCE(i.qty,1))),0),2)
+                     AS line_total_sum,
+                   MIN(o.order_date) AS first_date,
+                   MAX(o.order_date) AS last_date
+            FROM items i
+            JOIN orders o ON o.order_id = i.order_id
+            WHERE {where_sql}
+            GROUP BY {group_expr}
+            ORDER BY {order_sql}
+            """,
+            params,
+        ).fetchall()
+    )
+    conn.close()
+    return jsonify(
+        {
+            "total": len(rows),
+            "keys": [
+                {"key": r["group_key"], "label": r["name"] or r["group_key"]}
+                for r in rows
+            ],
+        }
+    )
+
+
+@app.get("/api/actions/status")
+def actions_status():
+    from actions import get_status, read_log_tail
+
+    st = get_status()
+    st["log_tail"] = read_log_tail(50)
+    return jsonify(st)
+
+
+@app.post("/api/actions/run")
+def actions_run():
+    """
+    Start a background scrape/refresh job.
+
+    body.action:
+      scrape_orders | scrape_orders_all | scrape_refunds | scrape_refunds_all
+      | refresh_order | refresh_images | refresh_refunds
+    body.order_id: required for refresh_order
+    body.max_pages: optional for scrape_orders
+    body.days: optional recent window for orders/refunds (default 30)
+    body.auto_login: optional bool
+    """
+    from actions import get_status, start_job
+
+    data = request.get_json(force=True, silent=True) or {}
+    action = (data.get("action") or "").strip()
+    order_id = (data.get("order_id") or "").strip()
+    auto_login = bool(data.get("auto_login"))
+    max_pages = data.get("max_pages")
+
+    if action in ("scrape_orders", "scrape_orders_recent"):
+        # DEFAULT: past month only
+        args = ["sync_mcp.py", "--recent"]
+        days = data.get("days", 30)
+        try:
+            args += ["--days", str(int(days))]
+        except (TypeError, ValueError):
+            args += ["--days", "30"]
+            days = 30
+        if data.get("no_login_wait"):
+            args.append("--no-login-wait")
+        if max_pages is not None:
+            try:
+                args += ["--max-pages", str(int(max_pages))]
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid max_pages"}), 400
+        return jsonify(
+            start_job(
+                "scrape_orders",
+                args,
+                f"Syncing past {days} day(s) via aliexpress-mcp...",
+            )
+        )
+
+    if action == "scrape_orders_all":
+        args = ["sync_mcp.py", "--all"]
+        if data.get("no_login_wait"):
+            args.append("--no-login-wait")
+        if max_pages is not None:
+            try:
+                args += ["--max-pages", str(int(max_pages))]
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid max_pages"}), 400
+        return jsonify(
+            start_job(
+                action,
+                args,
+                "Full order sync via aliexpress-mcp...",
+            )
+        )
+
+    if action in ("scrape_refunds", "scrape_refunds_recent"):
+        # DEFAULT: past month only
+        args = ["sync_mcp.py", "--refunds", "--recent"]
+        days = data.get("days", 30)
+        try:
+            args += ["--days", str(int(days))]
+        except (TypeError, ValueError):
+            args += ["--days", "30"]
+            days = 30
+        if auto_login:
+            args.append("--auto-login")
+        return jsonify(
+            start_job(
+                "scrape_refunds",
+                args,
+                f"Syncing refunds from past {days} day(s) via aliexpress-mcp...",
+            )
+        )
+
+    if action == "scrape_refunds_all":
+        args = ["sync_mcp.py", "--refunds", "--all"]
+        if auto_login:
+            args.append("--auto-login")
+        return jsonify(
+            start_job(
+                action,
+                args,
+                "Full refund sync via aliexpress-mcp...",
+            )
+        )
+
+    if action == "refresh_order":
+        if not order_id:
+            return jsonify({"error": "order_id required"}), 400
+        # Re-pull order detail images (+ product thumbs) for one order
+        args = ["enrich_order_images.py", "--order-id", order_id]
+        if auto_login:
+            args.append("--auto-login")
+        return jsonify(
+            start_job(
+                action,
+                args,
+                f"Refreshing order {order_id} from AliExpress detail page...",
+            )
+        )
+
+    if action == "refresh_images":
+        args = ["enrich_order_images.py"]
+        if order_id:
+            args += ["--order-id", order_id]
+        elif data.get("max_orders") is not None:
+            args += ["--max-orders", str(int(data.get("max_orders")))]
+        if auto_login:
+            args.append("--auto-login")
+        if data.get("all"):
+            args.append("--all")
+        return jsonify(
+            start_job(
+                action,
+                args,
+                "Refreshing order images from AliExpress...",
+            )
+        )
+
+    if action == "refresh_refunds":
+        args = ["sync_mcp.py", "--refunds", "--all"]
+        if auto_login:
+            args.append("--auto-login")
+        return jsonify(
+            start_job(
+                action,
+                args,
+                "Full refund sync via aliexpress-mcp...",
+            )
+        )
+
+    return jsonify(
+        {
+            "error": "unknown action",
+            "allowed": [
+                "scrape_orders",
+                "scrape_orders_recent",
+                "scrape_orders_all",
+                "scrape_refunds",
+                "scrape_refunds_recent",
+                "scrape_refunds_all",
+                "refresh_order",
+                "refresh_images",
+                "refresh_refunds",
+            ],
+            "status": get_status(),
+        }
+    ), 400
+
+
+@app.get("/api/groups/by-order")
+def group_by_order():
+    f = common_filters()
+    where = ["1=1"]
+    params: list = []
+    o = "o"
+    if f["q"]:
+        where.append(
+            f"""(
+            {o}.order_id LIKE ? OR IFNULL({o}.store,'') LIKE ? OR IFNULL({o}.status,'') LIKE ?
+            OR EXISTS (
+              SELECT 1 FROM items i WHERE i.order_id={o}.order_id
+                AND (IFNULL(i.title,'') LIKE ? OR IFNULL(i.display_name,'') LIKE ? OR IFNULL(i.product_id,'') LIKE ?)
+            )
+            )"""
+        )
+        like = f"%{f['q']}%"
+        params.extend([like, like, like, like, like, like])
+    if f["status"]:
+        where.append(f"IFNULL({o}.status,'') = ?")
+        params.append(f["status"])
+    if f["category"]:
+        where.append(
+            f"EXISTS (SELECT 1 FROM items i WHERE i.order_id={o}.order_id AND i.category=?)"
+        )
+        params.append(f["category"])
+    if f.get("main_purpose"):
+        where.append(
+            f"""EXISTS (
+              SELECT 1 FROM items i
+              WHERE i.order_id={o}.order_id
+                AND COALESCE(NULLIF(TRIM(i.main_purpose),''), 'Unknown') = ?
+            )"""
+        )
+        params.append(f["main_purpose"])
+    if f["date_from"]:
+        where.append(f"{o}.order_date >= ?")
+        params.append(f["date_from"])
+    if f["date_to"]:
+        where.append(f"{o}.order_date <= ?")
+        params.append(f["date_to"])
+    if f["has_refund"] == "1":
+        where.append(
+            f"(COALESCE({o}.refund_amount_total,0) > 0 OR EXISTS (SELECT 1 FROM refunds r WHERE r.order_id={o}.order_id))"
+        )
+    elif f["has_refund"] == "0":
+        where.append(
+            f"(COALESCE({o}.refund_amount_total,0)=0 AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.order_id={o}.order_id))"
+        )
+
+    sort = (request.args.get("sort") or "date_desc").strip()
+    order_sql = {
+        "date_desc": "o.order_date DESC, o.order_id DESC",
+        "date_asc": "o.order_date ASC, o.order_id ASC",
+        "image": (
+            "(SELECT MIN(i2.image_id) FROM items i2 WHERE i2.order_id=o.order_id) IS NULL, "
+            "(SELECT MIN(i2.image_id) FROM items i2 WHERE i2.order_id=o.order_id), "
+            "o.order_date DESC"
+        ),
+        "total_desc": "o.order_total DESC",
+        "total_asc": "o.order_total ASC",
+        "items_desc": "o.item_count DESC",
+        "refund_desc": "COALESCE(o.refund_amount_total,0) DESC",
+    }.get(sort, "o.order_date DESC, o.order_id DESC")
+
+    limit = min(int(request.args.get("limit") or 80), 300)
+    offset = max(int(request.args.get("offset") or 0), 0)
+    where_sql = " AND ".join(where)
+    conn = get_db()
+    total = conn.execute(
+        f"SELECT COUNT(*) c FROM orders o WHERE {where_sql}", params
+    ).fetchone()["c"]
+    orders = rows_to_dicts(
+        conn.execute(
+            f"""
+            SELECT o.*,
+              (SELECT GROUP_CONCAT(DISTINCT category)
+               FROM items i WHERE i.order_id=o.order_id) AS categories,
+              (SELECT COUNT(*) FROM refunds r WHERE r.order_id=o.order_id) AS refund_count
+            FROM orders o
+            WHERE {where_sql}
+            ORDER BY {order_sql}
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset],
+        ).fetchall()
+    )
+    conn.close()
+    return jsonify({"total": total, "limit": limit, "offset": offset, "orders": orders})
+
+
+@app.get("/api/groups/by-period")
+def group_by_period():
+    grain = (request.args.get("grain") or "month").strip().lower()
+    if grain not in ("month", "year"):
+        grain = "month"
+    f = common_filters()
+    where, params = apply_item_filters(f)
+    where_sql = " AND ".join(where)
+    period_expr = (
+        "substr(o.order_date, 1, 4)" if grain == "year" else "substr(o.order_date, 1, 7)"
+    )
+
+    conn = get_db()
+    groups = rows_to_dicts(
+        conn.execute(
+            f"""
+            SELECT {period_expr} AS period,
+                   COUNT(DISTINCT o.order_id) AS order_count,
+                   COUNT(*) AS item_count,
+                   ROUND(COALESCE(SUM(DISTINCT o.order_total),0),2) AS spend_naive,
+                   ROUND(COALESCE(SUM(i.line_total),0),2) AS line_total_sum
+            FROM items i
+            JOIN orders o ON o.order_id = i.order_id
+            WHERE {where_sql}
+              AND o.order_date IS NOT NULL AND o.order_date != ''
+            GROUP BY period
+            HAVING period IS NOT NULL AND period != ''
+            ORDER BY period DESC
+            """,
+            params,
+        ).fetchall()
+    )
+
+    # Accurate order spend per period (order-level, not item-duplicated)
+    o_where = ["o.order_date IS NOT NULL", "o.order_date != ''"]
+    o_params: list = []
+    if f["status"]:
+        o_where.append("IFNULL(o.status,'') = ?")
+        o_params.append(f["status"])
+    if f["date_from"]:
+        o_where.append("o.order_date >= ?")
+        o_params.append(f["date_from"])
+    if f["date_to"]:
+        o_where.append("o.order_date <= ?")
+        o_params.append(f["date_to"])
+    if f["category"]:
+        o_where.append(
+            "EXISTS (SELECT 1 FROM items i WHERE i.order_id=o.order_id AND i.category=?)"
+        )
+        o_params.append(f["category"])
+    if f.get("main_purpose"):
+        o_where.append(
+            """EXISTS (
+              SELECT 1 FROM items i
+              WHERE i.order_id=o.order_id
+                AND COALESCE(NULLIF(TRIM(i.main_purpose),''), 'Unknown') = ?
+            )"""
+        )
+        o_params.append(f["main_purpose"])
+    if f["q"]:
+        o_where.append(
+            """(
+            o.order_id LIKE ? OR IFNULL(o.store,'') LIKE ?
+            OR EXISTS (SELECT 1 FROM items i WHERE i.order_id=o.order_id
+              AND (IFNULL(i.title,'') LIKE ? OR IFNULL(i.display_name,'') LIKE ?))
+            )"""
+        )
+        like = f"%{f['q']}%"
+        o_params.extend([like, like, like, like])
+    o_sql = " AND ".join(o_where)
+    spend_rows = {
+        r["period"]: r
+        for r in rows_to_dicts(
+            conn.execute(
+                f"""
+                SELECT {period_expr} AS period,
+                       COUNT(*) AS order_count,
+                       ROUND(COALESCE(SUM(o.order_total),0),2) AS spend,
+                       ROUND(COALESCE(SUM(o.refund_amount_total),0),2) AS refund_total
+                FROM orders o
+                WHERE {o_sql}
+                GROUP BY period
+                HAVING period IS NOT NULL AND period != ''
+                """,
+                o_params,
+            ).fetchall()
+        )
+    }
+
+    period = (request.args.get("period") or "").strip()
+    detail = None
+    if period:
+        detail_orders = rows_to_dicts(
+            conn.execute(
+                f"""
+                SELECT o.*,
+                  (SELECT COUNT(*) FROM items i WHERE i.order_id=o.order_id) AS item_count_live,
+                  (SELECT COUNT(*) FROM refunds r WHERE r.order_id=o.order_id) AS refund_count
+                FROM orders o
+                WHERE {o_sql} AND {period_expr} = ?
+                ORDER BY o.order_date DESC, o.order_id DESC
+                """,
+                o_params + [period],
+            ).fetchall()
+        )
+        detail = {"period": period, "orders": detail_orders}
+
+    refunds_period_expr = (
+        "substr(r.created_at, 1, 4)" if grain == "year" else "substr(r.created_at, 1, 7)"
+    )
+    refund_groups = rows_to_dicts(
+        conn.execute(
+            f"""
+            SELECT {refunds_period_expr} AS period,
+                   COUNT(*) AS refund_count,
+                   ROUND(COALESCE(SUM(r.refund_amount),0),2) AS refund_amount
+            FROM refunds r
+            WHERE r.created_at IS NOT NULL AND r.created_at != ''
+            GROUP BY period
+            HAVING period IS NOT NULL AND period != ''
+            ORDER BY period DESC
+            """
+        ).fetchall()
+    )
+    conn.close()
 
     refund_map = {r["period"]: r for r in refund_groups}
     merged = []
