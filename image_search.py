@@ -217,7 +217,7 @@ def search_purchased_items_by_image(
     limit: int = 24,
     min_score: float = 0.22,
 ) -> dict:
-    """Both camera and upload use the ChatGPT login to find similar order photos."""
+    """Both camera and upload use the configured AI vision model to find similar order photos."""
     from chatgpt_photo import search_with_chatgpt
 
     return search_with_chatgpt(image_bytes, limit=limit)

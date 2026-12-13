@@ -1,7 +1,9 @@
-"""Find similar order photos with the user's ChatGPT (openai-codex) login.
+"""Find similar order photos with an AI vision model.
 
-Catalog pictures are described in the background. A camera or upload photo is
-described the same way, then ChatGPT ranks the stored descriptions.
+Works with any OpenAI-compatible API: OpenAI, Ollama, LM Studio, OpenRouter,
+vLLM, and others. Catalog pictures are described in the background. A camera or
+upload photo is described the same way, then the model ranks the stored
+descriptions.
 """
 from __future__ import annotations
 
@@ -19,27 +21,79 @@ from PIL import Image
 
 from db import connect, ensure_schema
 
-# Credentials are configured during initial setup (python configure.py) and kept
-# in the git-ignored .env file. Two options:
-#   OPENAI_API_KEY                 - an OpenAI API key (uses the OpenAI API)
-#   ALIEXPRESS_CHATGPT_AUTH_FILE   - a JSON auth file holding a ChatGPT/Codex
-#                                    access token (optional; advanced users)
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
-AUTH_FILE = os.environ.get("ALIEXPRESS_CHATGPT_AUTH_FILE", "").strip()
-OPENAI_URL = os.environ.get("OPENAI_RESPONSES_URL", "https://api.openai.com/v1/responses").strip()
+# Settings come from the environment / .env (see `python configure.py`):
+#   ALIEXPRESS_AI_BASE_URL  OpenAI-compatible base URL, e.g. http://localhost:11434/v1
+#                           (OPENAI_BASE_URL is also accepted)
+#   ALIEXPRESS_AI_MODEL     vision model name, e.g. llama3.2-vision or gpt-4o-mini
+#   ALIEXPRESS_AI_API_KEY   API key (OPENAI_API_KEY is also accepted). Optional for
+#                           local servers such as Ollama.
+#   ALIEXPRESS_CHATGPT_AUTH_FILE  legacy JSON auth file with a ChatGPT access token
+OPENAI_DEFAULT_BASE = "https://api.openai.com/v1"
 CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
-MODEL = os.environ.get("ALIEXPRESS_PHOTO_MODEL", "gpt-5.6-luna").strip()
 _index_lock = threading.Lock()
 _index_started = False
 
+NOT_CONFIGURED_MESSAGE = (
+    "AI image search is not configured. Run python configure.py and set an AI "
+    "server (for example Ollama at http://localhost:11434/v1) or an API key."
+)
+
+
+def _env(*names: str) -> str:
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def base_url() -> str:
+    return _env("ALIEXPRESS_AI_BASE_URL", "OPENAI_BASE_URL")
+
+
+def api_key() -> str:
+    return _env("ALIEXPRESS_AI_API_KEY", "OPENAI_API_KEY")
+
+
+def auth_file() -> str:
+    return _env("ALIEXPRESS_CHATGPT_AUTH_FILE")
+
+
+def normalize_base_url(url: str) -> str:
+    """Return the API root ending in /v1 (adds /v1 when the user omitted it)."""
+    url = url.strip().rstrip("/")
+    for suffix in ("/chat/completions", "/responses"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)]
+    if not url.endswith("/v1"):
+        url += "/v1"
+    return url
+
+
+def model_name() -> str:
+    explicit = _env("ALIEXPRESS_AI_MODEL", "ALIEXPRESS_PHOTO_MODEL")
+    if explicit:
+        return explicit
+    base = base_url()
+    if base and "api.openai.com" not in base:
+        return "llama3.2-vision"
+    return "gpt-4o-mini"
+
+
+MODEL = model_name()  # kept for compatibility; model_name() is read at call time
+
 
 def _auth_file_token() -> str:
-    if not AUTH_FILE:
+    path_text = auth_file()
+    if not path_text:
         return ""
-    path = Path(AUTH_FILE).expanduser()
+    path = Path(path_text).expanduser()
     if not path.is_file():
         return ""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
     pool = (data.get("credential_pool") or {}).get("openai-codex") or []
     for entry in pool:
         token = (entry.get("access_token") or "").strip()
@@ -52,26 +106,14 @@ def _auth_file_token() -> str:
 
 
 def is_configured() -> bool:
-    """True when photo search has credentials to call the model."""
-    try:
-        return bool(OPENAI_API_KEY or _auth_file_token())
-    except Exception:
-        return False
+    """True when AI image search has a server, an API key, or a legacy auth file."""
+    if base_url() or api_key():
+        return True
+    return bool(_auth_file_token())
 
 
-def _endpoint() -> tuple[str, dict[str, str]]:
-    headers = {"Content-Type": "application/json"}
-    if OPENAI_API_KEY:
-        headers["Authorization"] = f"Bearer {OPENAI_API_KEY}"
-        return OPENAI_URL, headers
-    token = _auth_file_token()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-        return CODEX_URL, headers
-    raise RuntimeError(
-        "Photo search is not configured. Run python configure.py and add an "
-        "OpenAI API key (OPENAI_API_KEY)."
-    )
+def _use_legacy_codex() -> bool:
+    return not base_url() and not api_key() and bool(_auth_file_token())
 
 
 def _jpeg_b64(data: bytes | None = None, path: Path | None = None) -> str:
@@ -103,7 +145,7 @@ def _parse_stream(raw: str) -> str:
         kind = event.get("type")
         if kind == "error":
             err = event.get("error") or {}
-            raise RuntimeError(err.get("message") or "ChatGPT error")
+            raise RuntimeError(err.get("message") or "AI server error")
         if kind == "response.output_text.delta":
             parts.append(event.get("delta") or "")
         elif kind == "response.completed" and not parts:
@@ -113,38 +155,95 @@ def _parse_stream(raw: str) -> str:
                         parts.append(content["text"])
     text = "".join(parts).strip()
     if not text:
-        raise RuntimeError("ChatGPT returned no text")
+        raise RuntimeError("AI server returned no text")
     return text
 
 
+def _content_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part.get("text", "") for part in content if isinstance(part, dict)
+        )
+    return ""
+
+
+def _post(url: str, body: dict, headers: dict[str, str]) -> str:
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.read().decode(errors="replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:300]
+        raise RuntimeError(f"AI server HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach the AI server at {url}: {exc.reason}") from exc
+
+
 def ask(prompt: str, image: bytes | None = None, path: Path | None = None) -> str:
-    content: list[dict] = [{"type": "input_text", "text": prompt}]
+    """Send a prompt (and optional image) to the configured AI vision model."""
+    if not is_configured():
+        raise RuntimeError(NOT_CONFIGURED_MESSAGE)
+
+    if _use_legacy_codex():
+        content: list[dict] = [{"type": "input_text", "text": prompt}]
+        if image is not None or path is not None:
+            content.append(
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64," + _jpeg_b64(image, path),
+                }
+            )
+        body = {
+            "model": model_name(),
+            "store": False,
+            "stream": True,
+            "input": [{"role": "user", "content": content}],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {_auth_file_token()}",
+        }
+        return _parse_stream(_post(CODEX_URL, body, headers))
+
+    # OpenAI-compatible /chat/completions (OpenAI, Ollama, LM Studio, ...)
+    parts: list[dict] = [{"type": "text", "text": prompt}]
     if image is not None or path is not None:
-        content.append(
+        parts.append(
             {
-                "type": "input_image",
-                "image_url": "data:image/jpeg;base64," + _jpeg_b64(image, path),
+                "type": "image_url",
+                "image_url": {"url": "data:image/jpeg;base64," + _jpeg_b64(image, path)},
             }
         )
     body = {
-        "model": MODEL,
-        "store": False,
-        "stream": True,
-        "input": [{"role": "user", "content": content}],
+        "model": model_name(),
+        "stream": False,
+        "messages": [{"role": "user", "content": parts}],
     }
-    url, headers = _endpoint()
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode(),
-        headers=headers,
-        method="POST",
-    )
+    headers = {"Content-Type": "application/json"}
+    key = api_key()
+    if key:  # local servers such as Ollama need no key
+        headers["Authorization"] = f"Bearer {key}"
+    url = normalize_base_url(base_url() or OPENAI_DEFAULT_BASE) + "/chat/completions"
+    raw = _post(url, body, headers)
     try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            return _parse_stream(resp.read().decode())
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:300]
-        raise RuntimeError(f"ChatGPT HTTP {exc.code}: {detail}") from exc
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError("AI server returned a response that is not JSON") from exc
+    if isinstance(data, dict) and data.get("error"):
+        err = data["error"]
+        raise RuntimeError(err.get("message") if isinstance(err, dict) else str(err))
+    choices = data.get("choices") or []
+    text = ""
+    if choices:
+        text = _content_text((choices[0].get("message") or {}).get("content"))
+    text = text.strip()
+    if not text:
+        raise RuntimeError("AI server returned no text")
+    return text
 
 
 def ensure_ai_table(conn) -> None:
@@ -196,7 +295,7 @@ def index_one(image_id: int, path: str) -> None:
             model=excluded.model,
             updated_at=excluded.updated_at
         """,
-        (image_id, text[:400], MODEL),
+        (image_id, text[:400], model_name()),
     )
     conn.commit()
     conn.close()
@@ -272,6 +371,15 @@ def _rank(query: str, rows: list[dict]) -> list[tuple[int, float]]:
 
 
 def search_with_chatgpt(image_bytes: bytes, *, limit: int = 24) -> dict:
+    if not is_configured():
+        return {
+            "ok": False,
+            "configured": False,
+            "method": "ai_vision",
+            "matches": [],
+            "error": NOT_CONFIGURED_MESSAGE,
+            "message": NOT_CONFIGURED_MESSAGE,
+        }
     start_background_index()
     conn = connect()
     ensure_schema(conn)
@@ -284,11 +392,11 @@ def search_with_chatgpt(image_bytes: bytes, *, limit: int = 24) -> dict:
         conn.close()
         return {
             "ok": True,
-            "method": "chatgpt",
+            "method": "ai_vision",
             "matches": [],
             "indexed_with_photos": indexed,
             "purchased_items": total,
-            "message": f"ChatGPT is describing order photos in the background ({indexed} of {total}). Try the photo again in a few minutes.",
+            "message": f"The AI is describing order photos in the background ({indexed} of {total}). Try the photo again in a few minutes.",
         }
     try:
         query = ask(
@@ -308,10 +416,10 @@ def search_with_chatgpt(image_bytes: bytes, *, limit: int = 24) -> dict:
         conn.close()
         return {
             "ok": True,
-            "method": "chatgpt",
+            "method": "ai_vision",
             "matches": [],
             "indexed_with_photos": indexed,
-            "message": "ChatGPT did not find a similar purchased photo.",
+            "message": "The AI did not find a similar purchased photo.",
         }
     matches = []
     for image_id, score in ranked[: max(1, min(limit, 24))]:
@@ -350,9 +458,9 @@ def search_with_chatgpt(image_bytes: bytes, *, limit: int = 24) -> dict:
     conn.close()
     return {
         "ok": True,
-        "method": "chatgpt",
+        "method": "ai_vision",
         "matches": matches,
         "count": len(matches),
         "indexed_with_photos": indexed,
-        "message": f"ChatGPT compared this photo with {indexed} described order photos.",
+        "message": f"The AI compared this photo with {indexed} described order photos.",
     }

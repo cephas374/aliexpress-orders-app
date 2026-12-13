@@ -16,7 +16,7 @@ AliExpress Orders runs entirely on your own computer. A Python (Flask) backend s
 - **Item pictures** downloaded from the order pages and shown next to each item.
 - **Rename, categorize, tag, and merge** items, including bulk edits.
 - **Spend and refund charts** by period.
-- **Image search**: find similar items by uploading a photo (local image comparison, with optional AI-assisted matching).
+- **Image search**: find similar items by uploading a photo, using an AI vision model from any OpenAI-compatible server (OpenAI, Ollama, LM Studio, OpenRouter, vLLM, and others).
 - **Data audit** tools that check the database for gaps and inconsistencies.
 
 ## Prerequisites
@@ -25,7 +25,7 @@ AliExpress Orders runs entirely on your own computer. A Python (Flask) backend s
 - Python packages listed in `requirements.txt` (Flask, Playwright, Beautiful Soup, Pillow, and others)
 - Playwright's Chromium browser (only needed for the browser scrapers)
 - Optional: [Bun](https://bun.sh) and an [aliexpress-mcp](https://github.com/maxwellmezadre/aliexpress-mcp) checkout, if you want to sync through MCP
-- Optional: an OpenAI API key, if you want AI-assisted photo search
+- Optional: an AI vision server or API key (for example Ollama or OpenAI), if you want AI image search
 
 ## Quick start
 
@@ -67,7 +67,7 @@ On Windows you can also use the helper scripts `start.bat`, `scrape_orders.bat`,
 | Import directory | `./imports` | Optional, only for importing old CSV/JSON exports |
 | aliexpress-mcp folder | not set | Optional, only for MCP syncing |
 | AliExpress email / password | not set | Optional; input is hidden. Manual browser login works without saving them |
-| OpenAI API key | not set | Optional; input is hidden |
+| AI image search: base URL, model, API key | not set | Optional. Any OpenAI-compatible server, e.g. Ollama `http://localhost:11434/v1` or OpenAI `https://api.openai.com/v1`. The API key is hidden and can be left blank for local servers |
 | Host and port | `0.0.0.0` / `5055` | Use `127.0.0.1` to restrict access to this computer |
 
 The answers are saved to `.env`, and the folders are created automatically. Running `configure.py` again shows your current values as defaults and asks before overwriting. Use `python configure.py --defaults` to accept all defaults without prompts.
@@ -105,13 +105,35 @@ Settings are read from environment variables and from the `.env` file in the app
 | `ALIEXPRESS_BUN` | `bun` on `PATH` | Bun executable used to run aliexpress-mcp |
 | `ALIEXPRESS_MCP_CACHE` | `~/.config/aliexpress-mcp/cache.db` | aliexpress-mcp cache database |
 | `REFUND_AMOUNT_OUT` | `<data dir>/mcp-export/refund-amounts.jsonl` | Output of the refund-amount fetch script |
-| `OPENAI_API_KEY` | empty | Optional key for AI-assisted photo search |
-| `ALIEXPRESS_CHATGPT_AUTH_FILE` | empty | Optional JSON auth file holding a ChatGPT access token (alternative to the API key) |
-| `ALIEXPRESS_PHOTO_MODEL` | `gpt-5.6-luna` | Model used for photo descriptions |
+| `ALIEXPRESS_AI_BASE_URL` | `https://api.openai.com/v1` when only a key is set | Base URL of an OpenAI-compatible AI server (`OPENAI_BASE_URL` is also accepted). `/v1` is added if missing |
+| `ALIEXPRESS_AI_MODEL` | `gpt-4o-mini` for OpenAI, `llama3.2-vision` otherwise | Vision model used for AI image search |
+| `ALIEXPRESS_AI_API_KEY` | empty | API key (`OPENAI_API_KEY` is also accepted). Optional for local servers such as Ollama; sent only when set |
+| `ALIEXPRESS_CHATGPT_AUTH_FILE` | empty | Legacy optional JSON auth file holding a ChatGPT access token |
 | `ALIEXPRESS_SCRAPE_DELAY_MIN` / `_MAX` | `2.5` / `7.0` | Randomized delay between item actions (seconds) |
 | `ALIEXPRESS_SCRAPE_PAGE_DELAY_MIN` / `_MAX` | `4.0` / `12.0` | Randomized delay between pages (seconds) |
 | `ALIEXPRESS_HOST` | `0.0.0.0` | Address the web server listens on |
 | `ALIEXPRESS_PORT` | `5055` | Port of the web server |
+
+### AI image search
+
+AI image search is optional and works with any server that offers an OpenAI-compatible chat API with image input. Configure it with `python configure.py` or in `.env`.
+
+Ollama on the same computer (no API key needed):
+
+```bash
+ALIEXPRESS_AI_BASE_URL=http://localhost:11434/v1
+ALIEXPRESS_AI_MODEL=llama3.2-vision
+```
+
+OpenAI:
+
+```bash
+ALIEXPRESS_AI_BASE_URL=https://api.openai.com/v1
+ALIEXPRESS_AI_MODEL=gpt-4o-mini
+ALIEXPRESS_AI_API_KEY=your-api-key-here
+```
+
+LM Studio, OpenRouter, vLLM, and similar servers work the same way: set their base URL, the vision model name, and an API key only if the server requires one. If AI image search is not configured, the photo search returns a message asking you to run `python configure.py`.
 
 ### Folders created at runtime
 
@@ -144,7 +166,7 @@ aliexpress-orders-app/
 ├── build_image_index.py      Picture index for image search
 ├── image_index.py            Picture index lookups
 ├── image_search.py           Image similarity search
-├── chatgpt_photo.py          Optional AI-assisted photo search
+├── chatgpt_photo.py          Optional AI image search (any OpenAI-compatible server)
 ├── item_identity.py          Rules for grouping identical items
 ├── actions.py                Background actions triggered from the web UI
 ├── audit_data.py             Data audit and verification report

@@ -28,7 +28,9 @@ MANAGED = [
     "ALIEXPRESS_MCP_DIR",
     "ALIEXPRESS_EMAIL",
     "ALIEXPRESS_PASSWORD",
-    "OPENAI_API_KEY",
+    "ALIEXPRESS_AI_BASE_URL",
+    "ALIEXPRESS_AI_MODEL",
+    "ALIEXPRESS_AI_API_KEY",
     "ALIEXPRESS_HOST",
     "ALIEXPRESS_PORT",
 ]
@@ -139,10 +141,27 @@ def main(argv: list[str] | None = None) -> int:
             if ask_yes_no("Remove the saved AliExpress login from .env?", False):
                 email = password = ""
 
-    print("\n4) Optional: photo-assisted search (OpenAI API key)")
-    api_key = existing.get("OPENAI_API_KEY", "")
-    if not d and ask_yes_no("Configure an OpenAI API key for photo search?", bool(api_key)):
-        api_key = ask_secret("OpenAI API key", api_key)
+    print("\n4) Optional: AI image search (any OpenAI-compatible server)")
+    print("   Examples: Ollama http://localhost:11434/v1, LM Studio http://localhost:1234/v1,")
+    print("   OpenAI https://api.openai.com/v1. Leave everything blank to disable.")
+    ai_base = existing.get("ALIEXPRESS_AI_BASE_URL", "") or existing.get("OPENAI_BASE_URL", "")
+    ai_model = existing.get("ALIEXPRESS_AI_MODEL", "")
+    ai_key = existing.get("ALIEXPRESS_AI_API_KEY", "") or existing.get("OPENAI_API_KEY", "")
+    if not d and ask_yes_no("Configure AI image search?", bool(ai_base or ai_key)):
+        ai_base = ask(
+            "AI server base URL (blank = OpenAI if an API key is given)",
+            ai_base,
+        )
+        if not ai_model:
+            if not ai_base or "api.openai.com" in ai_base:
+                ai_model = "gpt-4o-mini"
+            else:
+                ai_model = "llama3.2-vision"
+        ai_model = ask("Vision model name", ai_model)
+        ai_key = ask_secret("API key (blank for local servers such as Ollama)", ai_key)
+    elif not d and (ai_base or ai_key):
+        if ask_yes_no("Disable AI image search and remove its settings from .env?", False):
+            ai_base = ai_model = ai_key = ""
 
     print("\n5) Web server")
     host = ask("Host to listen on (127.0.0.1 = this computer only)", existing.get("ALIEXPRESS_HOST", "0.0.0.0"), use_defaults=d)
@@ -159,7 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         "ALIEXPRESS_MCP_DIR": mcp_dir,
         "ALIEXPRESS_EMAIL": email,
         "ALIEXPRESS_PASSWORD": password,
-        "OPENAI_API_KEY": api_key,
+        "ALIEXPRESS_AI_BASE_URL": ai_base,
+        "ALIEXPRESS_AI_MODEL": ai_model,
+        "ALIEXPRESS_AI_API_KEY": ai_key,
         "ALIEXPRESS_HOST": host,
         "ALIEXPRESS_PORT": port,
     }
@@ -167,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\nSummary (secrets are hidden):")
     for key in MANAGED:
         value = new[key]
-        if key in ("ALIEXPRESS_PASSWORD", "OPENAI_API_KEY"):
+        if key in ("ALIEXPRESS_PASSWORD", "ALIEXPRESS_AI_API_KEY"):
             value = "(set)" if value else "(not set)"
         print(f"  {key}={value or '(not set)'}")
 
@@ -185,7 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     for key in MANAGED:
         if new[key] or key in ("ALIEXPRESS_DATA_DIR", "ALIEXPRESS_PORT"):
             lines.append(f"{key}={quote(new[key])}")
-    kept = {k: v for k, v in existing.items() if k not in MANAGED}
+    legacy = {"OPENAI_API_KEY", "OPENAI_BASE_URL"} if (ai_key or ai_base) else set()
+    kept = {k: v for k, v in existing.items() if k not in MANAGED and k not in legacy}
     if kept:
         lines += ["", "# Other settings kept from the previous .env"]
         lines += [f"{k}={quote(v)}" for k, v in kept.items()]
