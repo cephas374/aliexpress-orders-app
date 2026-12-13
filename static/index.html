@@ -1,0 +1,999 @@
+          row.classList.toggle('selected', !!selected);
+        }
+      });
+      // Also toggle selected styling on cards that use thumb only
+      document.querySelectorAll('.thumb-select').forEach(el => {
+        if (el.dataset.groupKey !== gk) return;
+        const card = el.closest('.card');
+        if (card) card.classList.toggle('selected', !!selected);
+        const row = el.closest('.item-list-row');
+        if (row) row.classList.toggle('selected-row', !!selected);
+      });
+      const cnt = $('listSelCount');
+      if (cnt) cnt.textContent = `${state.selectedGroupKeys.size} selected`;
+      const selAll = $('listSelectAllChk');
+      if (selAll) {
+        const n = document.querySelectorAll('.list-group-sel').length;
+        selAll.checked = n > 0 && state.selectedGroupKeys.size >= n;
+      }
+    }
+
+    function wireThumbSelect() {
+      document.querySelectorAll('.thumb-select').forEach(el => {
+        const toggle = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const gk = el.dataset.groupKey;
+          if (!gk) return;
+          setGroupSelected(gk, !state.selectedGroupKeys.has(gk));
+        };
+        el.addEventListener('click', toggle);
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') toggle(e);
+        });
+      });
+    }
+
+    function wireBulkCatBar(groups) {
+      const selAll = $('listSelectAllChk');
+      if (selAll) {
+        selAll.addEventListener('change', () => {
+          if (selAll.checked) groups.forEach(g => state.selectedGroupKeys.add(g.group_key));
+          else state.selectedGroupKeys.clear();
+          loadView();
+        });
+      }
+      const updateSelCount = () => {
+        const cnt = $('listSelCount');
+        if (cnt) cnt.textContent = `${state.selectedGroupKeys.size} selected`;
+      };
+      // Checkboxes live in the scrolling list/cards; bar is fixed above
+      document.querySelectorAll('.list-group-sel').forEach(cb => {
+        cb.addEventListener('change', () => {
+          setGroupSelected(cb.dataset.groupKey, !!cb.checked);
+        });
+      });
+      const bulkApply = $('listBulkCategoryApply');
+      if (bulkApply) {
+        bulkApply.addEventListener('click', async () => {
+          const keys = [...state.selectedGroupKeys];
+          if (!keys.length) return toast('Select one or more items');
+          const cat = ($('listBulkCategoryNew')?.value || '').trim()
+            || $('listBulkCategory')?.value;
+          if (!cat) return toast('Pick or type a category');
+          try {
+            let updated = 0;
+            for (const gk of keys) {
+              const r = await api('/api/items/bulk-category', {
+                method: 'POST',
+                body: JSON.stringify({ group_key: gk, category: cat }),
+              });
+              updated += r.updated || 0;
+            }
+            toast(`Category “${cat}” on ${keys.length} item(s) · ${updated} lines`);
+            state.selectedGroupKeys.clear();
+            await loadMeta();
+            await loadView();
+          } catch (err) { toast(err.message); }
+        });
+      }
+      const bulkPurpose = $('listBulkPurposeApply');
+      if (bulkPurpose) {
+        bulkPurpose.addEventListener('click', async () => {
+          const keys = [...state.selectedGroupKeys];
+          if (!keys.length) return toast('Select one or more items');
+          const purpose = ($('listBulkPurposeNew')?.value || '').trim()
+            || $('listBulkPurpose')?.value;
+          if (!purpose) return toast('Pick or type a main purpose');
+          try {
+            let updated = 0;
+            for (const gk of keys) {
+              const r = await api('/api/items/bulk-purpose', {
+                method: 'POST',
+                body: JSON.stringify({ group_key: gk, main_purpose: purpose }),
+              });
+              updated += r.updated || 0;
+            }
+            toast(`Purpose “${purpose}” on ${keys.length} item(s) · ${updated} lines`);
+            state.selectedGroupKeys.clear();
+            await loadMeta();
+            await loadView();
+          } catch (err) { toast(err.message); }
+        });
+      }
+      const mergeBtn = $('listMergeBtn');
+      if (mergeBtn) {
+        mergeBtn.addEventListener('click', async () => {
+          const keys = [...state.selectedGroupKeys];
+          if (keys.length < 2) {
+            return toast('Select at least two items to merge', 'warn');
+          }
+          // Prefer first selected in list order as target (keeps its name/image identity)
+          const order = groups.map(g => g.group_key);
+          keys.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+          const target = keys[0];
+          const labels = keys.map(k => {
+            const g = groups.find(x => x.group_key === k);
+            return (g?.name || k).slice(0, 60);
+          });
+          if (!confirm(
+            `Merge ${keys.length} items into one identity?\n\n`
+            + `Keep: ${labels[0]}\n`
+            + `Also merge:\n- ${labels.slice(1).join('\n- ')}\n\n`
+            + `They will appear as a single item in the list.`
+          )) return;
+          mergeBtn.disabled = true;
+          try {
+            const r = await api('/api/groups/merge', {
+              method: 'POST',
+              body: JSON.stringify({ group_keys: keys, target_group_key: target }),
+            });
+            toast(r.message || `Merged ${keys.length} items`);
+            state.selectedGroupKeys.clear();
+            state.itemNav = [];
+            await loadView();
+          } catch (err) {
+            toast(err.message, 'err');
+          } finally {
+            mergeBtn.disabled = false;
+          }
+        });
+      }
+    }
+
+    function syncItemLayoutToggle(show, layout) {
+      const toggle = $('itemLayoutToggle');
+      if (!toggle) return;
+      toggle.style.display = show ? 'inline-flex' : 'none';
+      if (!show) return;
+      const mode = layout || state.itemLayout || 'cards';
+      toggle.querySelectorAll('button').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.layout === mode);
+      });
+    }
+
+    function syncEditCategoriesToggle(show) {
+      const wrap = $('editCatToggleWrap');
+      const chk = $('editCategoriesChk');
+      if (!wrap || !chk) return;
+      wrap.style.display = show ? 'flex' : 'none';
+      if (show) chk.checked = !!state.editCategories;
+    }
+    function syncEditPurposeToggle(show) {
+      const wrap = $('editPurposeToggleWrap');
+      const chk = $('editPurposesChk');
+      if (!wrap || !chk) return;
+      wrap.style.display = show ? 'flex' : 'none';
+      if (show) chk.checked = !!state.editPurposes;
+    }
+
+    async function loadByOrder() {
+      const f = filtersBase();
+      const data = await api(`/api/groups/by-order?${qs(f)}`);
+      state.total = data.total || 0;
+      $('resultInfo').textContent = `${data.total} orders`;
+      const rows = (data.orders || []).map(o => `
+        <tr class="clickable" data-order="${escapeHtml(o.order_id)}">
+          <td><code>${escapeHtml(o.order_id)}</code></td>
+          <td>${escapeHtml(o.order_date || '')}</td>
+          <td>${escapeHtml(o.status || '')}</td>
+          <td>${escapeHtml(o.store || '')}</td>
+          <td>${o.item_count ?? ''}</td>
+          <td>${money(o.order_total)}</td>
+          <td>${money(o.refund_amount_total)} <span class="muted">(${o.refund_count || 0})</span></td>
+          <td class="muted">${escapeHtml(o.categories || '')}</td>
+        </tr>
+      `).join('');
+      $('content').innerHTML = `
+        <table class="data">
+          <thead><tr>
+            <th>Order ID</th><th>Date</th><th>Status</th><th>Store</th>
+            <th>Items</th><th>Total</th><th>Refunds</th><th>Categories</th>
+          </tr></thead>
+          <tbody>${rows || '<tr><td colspan="8" class="empty">No orders</td></tr>'}</tbody>
+        </table>`;
+      $('content').querySelectorAll('tr[data-order]').forEach(tr => {
+        tr.addEventListener('click', () => openOrder(tr.dataset.order));
+      });
+      showPager();
+    }
+
+    function destroyPeriodCharts() {
+      if (state.charts?.length) {
+        state.charts.forEach(c => { try { c.destroy(); } catch (_) {} });
+      }
+      state.charts = [];
+      if (state.chart) {
+        try { state.chart.destroy(); } catch (_) {}
+        state.chart = null;
+      }
+    }
+
+    function periodTableRows(groups, grain) {
+      return (groups || []).map(g => `
+        <tr class="clickable" data-period="${escapeHtml(g.period)}" data-grain="${escapeHtml(grain)}">
+          <td><strong>${escapeHtml(g.period)}</strong></td>
+          <td>${g.order_count ?? 0}</td>
+          <td>${g.item_count ?? 0}</td>
+          <td>${money(g.spend)}</td>
+          <td>${g.refund_count ?? 0} · ${money(g.refund_amount)}</td>
+          <td>${money(g.line_total_sum)}</td>
+        </tr>`).join('');
+    }
+
+    function periodSectionTotals(groups) {
+      const spend = (groups || []).reduce((s, g) => s + (Number(g.spend) || 0), 0);
+      const refunds = (groups || []).reduce((s, g) => s + (Number(g.refund_amount) || 0), 0);
+      const orders = (groups || []).reduce((s, g) => s + (Number(g.order_count) || 0), 0);
+      return { spend, refunds, orders, n: (groups || []).length };
+    }
+
+    function makeSpendRefundChart(canvasId, groups) {
+      const ctx = document.getElementById(canvasId);
+      if (!ctx || typeof Chart === 'undefined') return null;
+      const chronological = [...(groups || [])].reverse();
+      const labels = chronological.map(g => g.period);
+      if (!labels.length) return null;
+      const spend = chronological.map(g => g.spend || 0);
+      const refunds = chronological.map(g => g.refund_amount || 0);
+      return new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Spend', data: spend, backgroundColor: 'rgba(59,130,246,.75)' },
+            { label: 'Refunds', data: refunds, backgroundColor: 'rgba(245,158,11,.75)' },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: '#93a4b8' } },
+            tooltip: {
+              callbacks: {
+                label(c) {
+                  const v = c.parsed?.y ?? c.raw;
+                  return ` ${c.dataset.label}: ${money(v)}`;
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: {
+                color: '#93a4b8',
+                maxRotation: 45,
+                minRotation: 0,
+                autoSkip: true,
+                maxTicksLimit: 24,
+              },
+              grid: { color: 'rgba(47,63,86,.4)' },
+            },
+            y: {
+              ticks: {
+                color: '#93a4b8',
+                callback(v) { return money(v); },
+              },
+              grid: { color: 'rgba(47,63,86,.4)' },
+            },
+          },
+        },
+      });
+    }
+
+    async function loadByPeriod() {
+      const f = filtersBase();
+      destroyPeriodCharts();
+
+      if (state.drill?.type === 'period') {
+        const grain = state.drill.grain
+          || (String(state.drill.key || '').length === 4 ? 'year' : 'month');
+        const data = await api(`/api/groups/by-period?${qs({
+          ...f,
+          grain,
+          period: state.drill.key,
+          limit: '',
+          offset: '',
+        })}`);
+        const orders = data.detail?.orders || [];
+        state.total = orders.length;
+        $('resultInfo').textContent =
+          `${grain === 'year' ? 'Year' : 'Month'} ${state.drill.key} · ${orders.length} orders`;
+        const rows = orders.map(o => `
+          <tr class="clickable" data-order="${escapeHtml(o.order_id)}">
+            <td><code>${escapeHtml(o.order_id)}</code></td>
+            <td>${escapeHtml(o.order_date || '')}</td>
+            <td>${escapeHtml(o.status || '')}</td>
+            <td>${money(o.order_total)}</td>
+            <td>${money(o.refund_amount_total)}</td>
+          </tr>`).join('');
+        $('content').innerHTML = `
+          <div class="group-head">
+            <strong>${grain === 'year' ? 'Year' : 'Month'}: ${escapeHtml(state.drill.key)}</strong>
+            <span class="muted">${orders.length} orders · click a row for details</span>
+          </div>
+          <table class="data"><thead><tr>
+            <th>Order</th><th>Date</th><th>Status</th><th>Total</th><th>Refunds</th>
+          </tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">None</td></tr>'}</tbody></table>`;
+        $('content').querySelectorAll('tr[data-order]').forEach(tr => {
+          tr.addEventListener('click', () => openOrder(tr.dataset.order));
+        });
+        showPager();
+        return;
+      }
+
+      // Always load both grains in parallel
+      const [monthData, yearData] = await Promise.all([
+        api(`/api/groups/by-period?${qs({ ...f, grain: 'month' })}`),
+        api(`/api/groups/by-period?${qs({ ...f, grain: 'year' })}`),
+      ]);
+      const monthGroups = monthData.groups || [];
+      const yearGroups = yearData.groups || [];
+      state.total = monthGroups.length + yearGroups.length;
+      const mt = periodSectionTotals(monthGroups);
+      const yt = periodSectionTotals(yearGroups);
+      $('resultInfo').textContent =
+        `By month: ${mt.n} periods · By year: ${yt.n} years`;
+
+      $('content').innerHTML = `
+        <div class="period-dual">
+          <section class="period-section">
+            <h3>
+              By month
+              <span class="muted">${mt.n} months · ${mt.orders} orders · spend ${money(mt.spend)} · refunds ${money(mt.refunds)}</span>
+            </h3>
+            <div class="charts">
+              <div class="chart-box">
+                <h3>Spend vs refunds (month)</h3>
+                <div class="chart-wrap tall"><canvas id="chartByMonth"></canvas></div>
+              </div>
+              <div class="chart-box">
+                <h3>Month table <span class="muted">(click a row)</span></h3>
+                <div style="max-height:300px; overflow:auto">
+                  <table class="data">
+                    <thead><tr>
+                      <th>Month</th><th>Orders</th><th>Items</th><th>Spend</th><th>Refunds</th><th>Line Σ</th>
+                    </tr></thead>
+                    <tbody>${periodTableRows(monthGroups, 'month') || '<tr><td colspan="6" class="empty">No data</td></tr>'}</tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="period-section">
+            <h3>
+              By year
+              <span class="muted">${yt.n} years · ${yt.orders} orders · spend ${money(yt.spend)} · refunds ${money(yt.refunds)}</span>
+            </h3>
+            <div class="charts">
+              <div class="chart-box">
+                <h3>Spend vs refunds (year)</h3>
+                <div class="chart-wrap tall"><canvas id="chartByYear"></canvas></div>
+              </div>
+              <div class="chart-box">
+                <h3>Year table <span class="muted">(click a row)</span></h3>
+                <div style="max-height:300px; overflow:auto">
+                  <table class="data">
+                    <thead><tr>
+                      <th>Year</th><th>Orders</th><th>Items</th><th>Spend</th><th>Refunds</th><th>Line Σ</th>
+                    </tr></thead>
+                    <tbody>${periodTableRows(yearGroups, 'year') || '<tr><td colspan="6" class="empty">No data</td></tr>'}</tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>`;
+
+      const cMonth = makeSpendRefundChart('chartByMonth', monthGroups);
+      const cYear = makeSpendRefundChart('chartByYear', yearGroups);
+      if (cMonth) state.charts.push(cMonth);
+      if (cYear) state.charts.push(cYear);
+
+      $('content').querySelectorAll('tr[data-period]').forEach(tr => {
+        tr.addEventListener('click', () => {
+          state.drill = {
+            type: 'period',
+            key: tr.dataset.period,
+            grain: tr.dataset.grain || 'month',
+          };
+          state.offset = 0;
+          loadView();
+        });
+      });
+      showPager();
+    }
+
+    async function loadByCategory() {
+      const f = filtersBase();
+      if (state.drill?.type === 'category') {
+        const data = await api(`/api/groups/by-category?${qs({ ...f, category_name: state.drill.key, category: '' })}`);
+        state.total = data.count || 0;
+        $('resultInfo').textContent = `Category “${state.drill.key}” · ${data.count} items`;
+        $('content').innerHTML = `
+          <div class="group-head"><strong>${escapeHtml(state.drill.key)}</strong></div>
+          <div class="grid">${(data.items || []).map(itemCard).join('') || '<div class="empty">No items</div>'}</div>`;
+        wireDynamic($('content'));
+        showPager();
+        return;
+      }
+      const data = await api(`/api/groups/by-category?${qs(f)}`);
+      const groups = data.groups || [];
+      state.total = groups.length;
+      $('resultInfo').textContent = `${groups.length} categories`;
+      const rows = groups.map(g => `
+        <tr class="clickable" data-cat="${escapeHtml(g.category)}">
+          <td><strong>${escapeHtml(g.category)}</strong></td>
+          <td>${g.item_count}</td>
+          <td>${g.order_count}</td>
+          <td>${money(g.line_total_sum)}</td>
+          <td><span class="chip good">${g.manual_count} manual</span>
+              <span class="chip">${g.auto_count} auto</span></td>
+        </tr>`).join('');
+      $('content').innerHTML = `
+        <table class="data">
+          <thead><tr><th>Category</th><th>Items</th><th>Orders</th><th>Line total</th><th>Source</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5" class="empty">No categories</td></tr>'}</tbody>
+        </table>`;
+      $('content').querySelectorAll('tr[data-cat]').forEach(tr => {
+        tr.addEventListener('click', () => {
+          state.drill = { type: 'category', key: tr.dataset.cat };
+          state.offset = 0;
+          loadView();
+        });
+      });
+      showPager();
+    }
+
+    async function loadRefunds() {
+      const f = filtersBase();
+      const data = await api(`/api/refunds?${qs(f)}`);
+      state.total = data.total || 0;
+      $('resultInfo').textContent = `${data.total} refunds · ${money(data.sum_amount)} refunded · click a row to open its order`;
+      const rows = (data.refunds || []).map(r => `
+        <tr class="clickable" id="refund-${r.id}" data-order="${escapeHtml(r.order_id || '')}" data-linked="${r.order_linked ? '1' : '0'}">
+          <td>${escapeHtml((r.created_at || '').slice(0, 10))}</td>
+          <td><code>${escapeHtml(r.order_id || '')}</code> ${r.order_linked ? '<span class="chip good">order</span>' : '<span class="chip">not synced</span>'}</td>
+          <td>${escapeHtml(r.status || '')}</td>
+          <td>${escapeHtml(r.reason || '')}</td>
+          <td>${money(r.refund_amount)}</td>
+          <td class="muted">${money(r.item_price)}</td>
+          <td>${escapeHtml(r.shop || '')}</td>
+          <td class="muted">${escapeHtml(r.product_titles || '')}</td>
+        </tr>`).join('');
+      $('content').innerHTML = `
+        <table class="data">
+          <thead><tr><th>Date</th><th>Order</th><th>Status</th><th>Type</th><th>Refunded</th><th>Item price</th><th>Shop</th><th>Product</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="8" class="empty">No refunds</td></tr>'}</tbody>
+        </table>`;
+      $('content').querySelectorAll('tr[data-order]').forEach(tr => {
+        if (!tr.dataset.order) return;
+        tr.addEventListener('click', () => {
+          if (tr.dataset.linked === '1') openOrder(tr.dataset.order);
+          else toast('That order is not in the order list yet', 'warn');
+        });
+      });
+      showPager();
+    }
+
+    async function loadPackages() {
+      const data = await api('/api/packages');
+      const all = data.packages || [];
+      state.pkgFilter = state.pkgFilter || 'open';
+      const shown = all.filter(p => {
+        if (state.pkgFilter === 'transit') return p.tracking_number && !p.delivered;
+        if (state.pkgFilter === 'missing') return !p.tracking_number;
+        return true;
+      });
+      state.total = 0;
+      state.offset = 0;
+      $('resultInfo').textContent = `${data.in_transit || 0} in transit · ${data.no_tracking || 0} with no tracking yet · click a row for the timeline`;
+      const rows = shown.map((p, i) => {
+        const track = p.tracking_number
+          ? `<a id="pkgTrack${i}" href="https://parcelsapp.com/en/tracking/${encodeURIComponent(p.tracking_number)}" target="_blank" rel="noopener">${escapeHtml(p.tracking_number)}</a>`
+          : '<span class="muted">No number yet</span>';
+        const when = p.latest_at_text || (p.latest_at || '').slice(0, 16).replace('T', ' ') || p.order_date || '';
+        const timeline = (p.events || []).map(e =>
+          `<li><b>${escapeHtml(e.at_text || (e.at || '').slice(0, 16).replace('T', ' '))}</b> ${escapeHtml(e.stage || '')} — ${escapeHtml(e.description || '')}</li>`
+        ).join('') || '<li class="muted">No timeline yet. Run Sync to refresh tracking.</li>';
+        return `<tr class="clickable" id="pkgRow${i}" data-pkg="${i}" data-order="${escapeHtml(p.order_id || '')}" data-linked="${p.order_linked ? '1' : '0'}">
+          <td data-label="Status">${escapeHtml(p.latest_stage || p.status || '')}</td>
+          <td data-label="When">${escapeHtml(when)}</td>
+          <td data-label="Tracking">${track}</td>
+          <td data-label="Last place">${escapeHtml(p.place || '')}</td>
+          <td data-label="Carrier">${escapeHtml(p.carrier || '')}</td>
+          <td data-label="ETA">${escapeHtml(p.eta || '')}</td>
+          <td data-label="Order"><code>${escapeHtml(p.order_id || '')}</code></td>
+          <td data-label="Store">${escapeHtml(p.store || '')}</td>
+          <td data-label="Items" class="muted">${escapeHtml((p.items || []).join(' · '))}</td>
+        </tr>
+        <tr class="pkg-timeline" id="pkgTimeline${i}" hidden>
+          <td colspan="9"><ul>${timeline}</ul></td>
+        </tr>`;
+      }).join('');
+      $('content').innerHTML = `
+        <div class="pkg-filters" id="pkgFilters">
+          <button type="button" id="pkgFilterOpen" data-pkg-filter="open">Open</button>
+          <button type="button" id="pkgFilterTransit" data-pkg-filter="transit">In transit</button>
+          <button type="button" id="pkgFilterMissing" data-pkg-filter="missing">No tracking</button>
+        </div>
+        <table class="data" id="pkgTable">
+          <thead><tr><th>Status</th><th>When</th><th>Tracking</th><th>Last place</th><th>Carrier</th><th>ETA</th><th>Order</th><th>Store</th><th>Items</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="9" class="empty">No packages</td></tr>'}</tbody>
+        </table>`;
+      $('content').querySelectorAll('[data-pkg-filter]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.pkgFilter === state.pkgFilter);
+        btn.addEventListener('click', () => {
+          state.pkgFilter = btn.dataset.pkgFilter;
+          loadPackages();
+        });
+      });
+      $('content').querySelectorAll('tr[data-pkg]').forEach(tr => {
+        tr.addEventListener('click', (e) => {
+          if (e.target.closest('a')) return;
+          const line = $(`pkgTimeline${tr.dataset.pkg}`);
+          if (line) line.hidden = !line.hidden;
+        });
+      });
+      $('content').querySelectorAll('tr[data-pkg] code').forEach(code => {
+        code.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tr = code.closest('tr');
+          if (tr?.dataset.linked === '1' && tr.dataset.order) openOrder(tr.dataset.order);
+        });
+      });
+      showPager();
+    }
+
+    async function loadAllItems() {
+      const f = filtersBase();
+      const data = await api(`/api/items?${qs(f)}`);
+      state.total = data.total || 0;
+      $('resultInfo').textContent = `${data.total} items`;
+      $('content').innerHTML = `<div class="grid">${(data.items || []).map(itemCard).join('') || '<div class="empty">No items</div>'}</div>`;
+      wireDynamic($('content'));
+      showPager();
+    }
+
+    async function loadView() {
+      destroyPeriodCharts();
+      if (state.view === 'sync') {
+        if ($('resultInfo')) $('resultInfo').textContent = 'Sync';
+        if (typeof pollActionStatus === 'function') pollActionStatus();
+        return;
+      }
+      $('content').innerHTML = '<div class="empty">Loading…</div>';
+      // Keep multi-cat bar only for By Item list (not drill / other tabs)
+      if (state.view !== 'by-item' || state.drill) hideBulkCatBar();
+      try {
+        if (state.view === 'by-item') await loadByItem();
+        else if (state.view === 'photos') await loadPhotoGallery();
+        else if (state.view === 'by-order') await loadByOrder();
+        else if (state.view === 'by-period') await loadByPeriod();
+        else if (state.view === 'by-category') await loadByCategory();
+        else if (state.view === 'refunds') await loadRefunds();
+        else if (state.view === 'packages') await loadPackages();
+        else if (state.view === 'labels') await loadLabelEditor('category');
+        else if (state.view === 'purposes') await loadLabelEditor('purpose');
+        else await loadAllItems();
+      } catch (e) {
+        $('content').innerHTML = `<div class="empty">Error: ${escapeHtml(e.message)}</div>`;
+      }
+    }
+
+    // Events
+    document.querySelectorAll('.tabs button').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.view));
+    });
+    // Cards / List toggle (first tab) — wired once
+    if ($('itemLayoutToggle')) {
+      $('itemLayoutToggle').querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          state.itemLayout = btn.dataset.layout === 'list' ? 'list' : 'cards';
+          try { localStorage.setItem('ae_item_layout', state.itemLayout); } catch {}
+          if (state.view === 'by-item' && !state.drill) loadView();
+          else syncItemLayoutToggle(state.view === 'by-item' && !state.drill, state.itemLayout);
+        });
+      });
+    }
+    // Edit categories yes/no (top right) — wired once
+    if ($('editCategoriesChk')) {
+      $('editCategoriesChk').addEventListener('change', () => {
+        state.editCategories = !!$('editCategoriesChk').checked;
+        // Keep multi-select for merge even when category editing is off
+        try {
+          localStorage.setItem('ae_edit_categories', state.editCategories ? '1' : '0');
+        } catch {}
+        if (state.view === 'by-item' && !state.drill) loadView();
+      });
+    }
+    if ($('editPurposesChk')) {
+      $('editPurposesChk').addEventListener('change', () => {
+        state.editPurposes = !!$('editPurposesChk').checked;
+        try {
+          localStorage.setItem('ae_edit_purposes', state.editPurposes ? '1' : '0');
+        } catch {}
+        if (state.view === 'by-item' && !state.drill) loadView();
+      });
+    }
+    function isMobileFiltersMode() {
+      return isPhoneLayout();
+    }
+    function setFiltersOpen(open) {
+      const panel = $('filtersPanel');
+      const backdrop = $('filtersBackdrop');
+      const toggle = $('filtersToggle');
+      if (!panel) return;
+      panel.classList.toggle('open', !!open);
+      document.body.classList.toggle('filters-open', !!open);
+      if (backdrop) {
+        backdrop.classList.toggle('open', !!open);
+        backdrop.hidden = !open;
+      }
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.textContent = open ? 'Close' : 'Filters';
+      }
+      if (open && panel) {
+        // focus first field for accessibility
+        const first = panel.querySelector('input, select, button');
+        if (first && isMobileFiltersMode()) {
+          try { first.focus({ preventScroll: true }); } catch (_) {}
+        }
+      }
+    }
+    function closeFiltersIfMobile() {
+      if (isMobileFiltersMode()) setFiltersOpen(false);
+    }
+    if ($('filtersToggle')) {
+      $('filtersToggle').addEventListener('click', () => {
+        const open = !$('filtersPanel')?.classList.contains('open');
+        setFiltersOpen(open);
+      });
+    }
+    if ($('filtersClose')) {
+      $('filtersClose').addEventListener('click', () => setFiltersOpen(false));
+    }
+    if ($('filtersBackdrop')) {
+      $('filtersBackdrop').addEventListener('click', () => setFiltersOpen(false));
+    }
+    window.addEventListener('resize', () => {
+      // Leaving mobile layout: force drawer closed/static
+      if (!isMobileFiltersMode()) setFiltersOpen(false);
+    });
+    // Escape closes filter drawer
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && $('filtersPanel')?.classList.contains('open')) {
+        setFiltersOpen(false);
+      }
+    });
+
+    $('applyBtn').addEventListener('click', () => {
+      state.offset = 0;
+      state.itemNav = [];
+      loadView();
+      closeFiltersIfMobile();
+    });
+    $('resetBtn').addEventListener('click', () => {
+      ['q','category','main_purpose','status','date_from','date_to'].forEach(id => {
+        if ($(id)) $(id).value = '';
+      });
+      $('uncategorized').checked = false;
+      $('has_refund').checked = false;
+      $('sort').value = 'date_desc';
+      $('grain').value = 'month';
+      state.offset = 0;
+      state.drill = null;
+      state.itemNav = [];
+      loadView();
+      closeFiltersIfMobile();
+    });
+    $('prevBtn').addEventListener('click', goPrevPage);
+    $('nextBtn').addEventListener('click', goNextPage);
+    if ($('prevBtn2')) $('prevBtn2').addEventListener('click', goPrevPage);
+    if ($('nextBtn2')) $('nextBtn2').addEventListener('click', goNextPage);
+    $('backBtn').addEventListener('click', () => {
+      state.drill = null;
+      state.offset = 0;
+      loadView();
+    });
+
+    // Keyboard: ← → pages (or items in detail), Tab cycles top tabs
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        cycleTab(e.shiftKey ? -1 : 1);
+        const active = document.querySelector(`.tabs button[data-view="${state.view}"]`);
+        if (active) active.focus();
+        return;
+      }
+      if (typing) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (state.drill?.type === 'item-name') goItemNav(-1);
+        else goPrevPage();
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (state.drill?.type === 'item-name') goItemNav(1);
+        else goNextPage();
+      }
+    });
+    $('modalClose').addEventListener('click', () => $('modal').style.display = 'none');
+    $('modal').addEventListener('click', (e) => {
+      if (e.target === $('modal')) $('modal').style.display = 'none';
+    });
+    if ($('addCategoryBtn')) {
+      const doAddCategory = async () => {
+        const name = ($('newCategory')?.value || '').trim();
+        if (!name) return toast('Enter a category name');
+        try {
+          await api('/api/categories', { method: 'POST', body: JSON.stringify({ name }) });
+          $('newCategory').value = '';
+          toast('Category added');
+          await loadMeta();
+          await loadView();
+        } catch (e) { toast(e.message); }
+      };
+      $('addCategoryBtn').addEventListener('click', doAddCategory);
+      if ($('newCategory')) {
+        $('newCategory').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doAddCategory(); }
+        });
+      }
+    }
+    if ($('addMainPurposeBtn')) {
+      const doAddMainPurpose = async () => {
+        const name = ($('newMainPurpose')?.value || '').trim();
+        if (!name) return toast('Enter a main purpose name');
+        try {
+          await api('/api/main-purposes', { method: 'POST', body: JSON.stringify({ name }) });
+          $('newMainPurpose').value = '';
+          toast(`Main purpose “${name}” added`);
+          await loadMeta();
+        } catch (e) { toast(e.message, 'err'); }
+      };
+      $('addMainPurposeBtn').addEventListener('click', doAddMainPurpose);
+      if ($('newMainPurpose')) {
+        $('newMainPurpose').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doAddMainPurpose(); }
+        });
+      }
+    }
+    $('q').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { state.offset = 0; state.itemNav = []; loadView(); }
+    });
+    // Changing filters should rebuild full nav key list
+    ['category', 'main_purpose', 'status', 'date_from', 'date_to', 'sort', 'uncategorized', 'has_refund'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('change', () => { state.itemNav = []; });
+    });
+
+    if ($('btnScrapeOrders')) {
+      $('btnScrapeOrders').addEventListener('click', () =>
+        runAction('scrape_orders', { no_login_wait: true, days: 30 })
+      );
+    }
+    if ($('btnScrapeOrdersAll')) {
+      $('btnScrapeOrdersAll').addEventListener('click', () => {
+        if (!confirm('Full order sync downloads the entire AliExpress history. Continue?')) return;
+        runAction('scrape_orders_all', { no_login_wait: true });
+      });
+    }
+    if ($('btnScrapeRefunds')) {
+      $('btnScrapeRefunds').addEventListener('click', () =>
+        runAction('scrape_refunds', { days: 30, auto_login: !!$('actionAutoLogin')?.checked })
+      );
+    }
+    if ($('btnScrapeRefundsAll')) {
+      $('btnScrapeRefundsAll').addEventListener('click', () => {
+        if (!confirm('Full refund refresh walks the entire AliExpress refunds list. Continue?')) return;
+        runAction('scrape_refunds_all', { auto_login: !!$('actionAutoLogin')?.checked });
+      });
+    }
+    if ($('btnRefreshImages')) {
+      $('btnRefreshImages').addEventListener('click', () => runAction('refresh_images', { max_orders: 30 }));
+    }
+    $('aeImgFileBtn')?.addEventListener('click', () => $('aeImgFile')?.click());
+    $('aeImgCamBtn')?.addEventListener('click', () => openOrderItemCamera());
+    $('aeImgFile')?.addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) searchPurchasedByImageFile(f);
+      e.target.value = '';
+    });
+    $('aeImgCamFile')?.addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) searchPurchasedByImageFile(f);
+      e.target.value = '';
+    });
+    $('camCaptureBtn')?.addEventListener('click', () => captureOrderItemPhoto());
+    $('camCloseBtn')?.addEventListener('click', () => closeOrderItemCamera());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && $('camModal')?.classList.contains('open')) {
+        e.preventDefault();
+        closeOrderItemCamera();
+      }
+    });
+
+    // Prefer cards on narrow cover screens (list is dense)
+    try {
+      if (isMobileFiltersMode() && !localStorage.getItem('ae_item_layout')) {
+        state.itemLayout = 'cards';
+      }
+    } catch (_) {}
+
+    (async () => {
+      try {
+        await loadMeta();
+        await loadView();
+        pollActionStatus('init');
+      } catch (e) {
+        $('content').innerHTML = `<div class="empty">Startup error: ${escapeHtml(e.message)}<br/>Run build_sqlite.py then restart the app.</div>`;
+      }
+    })();
+  </script>
+  <script id="idDebugScript">
+    (function () {
+      const skip = new Set(['SCRIPT', 'STYLE']);
+      function slug(value) {
+        return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
+      }
+      function uniqueId(base) {
+        let id = base || 'el';
+        if (!document.getElementById(id)) return id;
+        let n = 2;
+        while (document.getElementById(id + '-' + n)) n += 1;
+        return id + '-' + n;
+      }
+      function idFor(el) {
+        if (el.id) return el.id;
+        const tag = el.tagName.toLowerCase();
+        const view = el.getAttribute('data-view');
+        if (view) return uniqueId('tab-' + slug(view));
+        const layout = el.getAttribute('data-layout');
+        if (layout) return uniqueId('layout-' + slug(layout));
+        const order = el.getAttribute('data-order');
+        if (order) return uniqueId(tag + '-order-' + order);
+        const dataId = el.getAttribute('data-id');
+        if (dataId) return uniqueId(tag + '-' + dataId);
+        const cat = el.getAttribute('data-cat');
+        if (cat) return uniqueId('cat-' + slug(cat));
+        const value = el.tagName === 'OPTION' ? el.getAttribute('value') : '';
+        if (value) {
+          const parent = el.parentElement && el.parentElement.id ? el.parentElement.id : 'option';
+          return uniqueId(parent + '-' + slug(value));
+        }
+        const cls = typeof el.className === 'string' ? slug(el.className.trim().split(/\s+/)[0]) : '';
+        const textNodes = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
+        const onlyText = el.childElementCount === 0 && textNodes.length;
+        const text = onlyText ? slug(el.textContent) : '';
+        const parent = el.parentElement && el.parentElement.id ? el.parentElement.id : 'page';
+        const same = [...(el.parentElement ? el.parentElement.children : [])].filter(n => n.tagName === el.tagName);
+        const idx = same.indexOf(el) + 1;
+        let base = cls || (text ? tag + '-' + text : parent + '-' + tag);
+        if (same.length > 1) base += '-' + idx;
+        return uniqueId(base);
+      }
+      function stamp(root) {
+        if (!root || root.nodeType !== 1 || skip.has(root.tagName)) return;
+        if (!root.id && root !== document.documentElement && root !== document.head) {
+          const id = idFor(root);
+          if (id) root.id = id;
+        }
+        for (const el of root.querySelectorAll('*')) {
+          if (skip.has(el.tagName) || el.id) continue;
+          const id = idFor(el);
+          if (id) el.id = id;
+        }
+      }
+      const panel = document.createElement('aside');
+      panel.id = 'idDebugPanel';
+      panel.hidden = true;
+      panel.innerHTML = '<header id="idDebugHead"><strong id="idDebugTitle">HTML ids</strong><button type="button" id="idDebugClose">Close</button></header><p id="idDebugHelp">Ctrl+D toggles this. Click an element to copy its id.</p><input id="idDebugFilter" type="search" placeholder="filter ids" /><ul id="idDebugList"></ul>';
+      document.body.appendChild(panel);
+      const style = document.createElement('style');
+      style.id = 'idDebugStyle';
+      style.textContent = '#idDebugPanel{position:fixed;top:0;right:0;z-index:80;width:min(320px,92vw);height:100vh;overflow:auto;background:#0f172a;color:#e2e8f0;border-left:1px solid #334155;padding:10px;font:12px/1.4 ui-sans-serif,system-ui,sans-serif}#idDebugPanel header{display:flex;justify-content:space-between;align-items:center;gap:8px}#idDebugPanel button,#idDebugFilter{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px}#idDebugFilter{width:100%;margin:8px 0;padding:6px}#idDebugList{list-style:none;margin:0;padding:0}#idDebugList button{display:block;width:100%;text-align:left;margin:0 0 4px;padding:4px 6px;cursor:pointer}#idDebugList .hint{color:#94a3b8}body.id-debug [id]{outline:1px dashed rgba(96,165,250,.55)}body.id-debug .id-hot{outline:2px solid #f59e0b !important;background:rgba(245,158,11,.12)}';
+      document.head.appendChild(style);
+      let hot = null;
+      function fillList() {
+        stamp(document.body);
+        const q = (document.getElementById('idDebugFilter').value || '').toLowerCase();
+        const list = document.getElementById('idDebugList');
+        list.innerHTML = '';
+        for (const el of document.querySelectorAll('[id]')) {
+          if (el.closest('#idDebugPanel') || skip.has(el.tagName)) continue;
+          const text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 42);
+          if (q && !el.id.toLowerCase().includes(q) && !text.toLowerCase().includes(q)) continue;
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.id = 'idpick-' + el.id;
+          btn.innerHTML = '<code>' + el.id + '</code>' + (text ? ' <span class="hint">' + text.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])) + '</span>' : '');
+          btn.addEventListener('click', () => copyId(el));
+          li.appendChild(btn);
+          list.appendChild(li);
+        }
+      }
+      function copyText(text) {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.left = '0';
+        area.style.top = '0';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.focus();
+        area.select();
+        area.setSelectionRange(0, area.value.length);
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) {}
+        area.remove();
+        return ok;
+      }
+      function copyId(el) {
+        const token = el.id;
+        const copied = copyText(token);
+        const help = document.getElementById('idDebugHelp');
+        if (help) help.textContent = copied ? ('Copied ' + token) : ('Copy failed: ' + token);
+        const toast = document.getElementById('toast');
+        if (toast) {
+          toast.textContent = copied ? ('Copied ' + token) : ('Copy failed: ' + token);
+          toast.style.display = 'block';
+          toast.style.zIndex = '90';
+          toast.style.right = 'auto';
+          toast.style.left = '12px';
+          clearTimeout(copyId._t);
+          copyId._t = setTimeout(() => { toast.style.display = 'none'; }, 1600);
+        }
+        if (hot) hot.classList.remove('id-hot');
+        hot = el;
+        el.classList.add('id-hot');
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      function setOpen(open) {
+        document.body.classList.toggle('id-debug', open);
+        panel.hidden = !open;
+        if (open) fillList();
+      }
+      document.getElementById('idDebugClose').addEventListener('click', () => setOpen(false));
+      document.getElementById('idDebugFilter').addEventListener('input', fillList);
+      document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'd' || e.key === 'D')) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(panel.hidden);
+        }
+      }, true);
+      document.addEventListener('click', (e) => {
+        if (!document.body.classList.contains('id-debug')) return;
+        if (e.target.closest('#idDebugPanel')) return;
+        const el = e.target.closest('[id]');
+        if (!el) return;
+        e.preventDefault();
+        e.stopPropagation();
+        copyId(el);
+      }, true);
+      stamp(document.body);
+      new MutationObserver((records) => {
+        let outside = false;
+        for (const rec of records) {
+          for (const node of rec.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.id === 'idDebugPanel' || (node.closest && node.closest('#idDebugPanel'))) continue;
+            stamp(node);
+            outside = true;
+          }
+        }
+        if (outside && !panel.hidden) fillList();
+      }).observe(document.body, { childList: true, subtree: true });
+    })();
+  </script>
+</body>
+</html>

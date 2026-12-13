@@ -1,0 +1,21 @@
+# secrets / logins
+.env
+.env.*
+!.env.example
+*.key
+*.enc
+auth.json
+# local data, browser profiles, caches
+data/
+archive/
+OLD/
+*_profile/
+__pycache__/
+*.pyc
+*.sqlite
+*.db
+*.log
+node_modules/
+.venv/
+venv/
+*.xlsx
