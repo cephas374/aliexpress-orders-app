@@ -155,7 +155,7 @@ def main() -> None:
     print(f"Items with good URL: {n_url}")
     print(f"Pictures folder:  {ORDER_IMAGES_DIR}")
     print(f"DB:               {DB_PATH}")
-    print("Restart the app (start.bat) to see pictures.")
+    print("Restart the app (python app.py) to see pictures.")
 
 
 if __name__ == "__main__":

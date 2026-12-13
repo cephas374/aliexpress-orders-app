@@ -2148,7 +2148,7 @@
           clearTimeout(t);
           if (e.name === 'AbortError') {
             throw new Error(
-              'Server did not respond in 20s. Restart the app (start.bat / app.py) and try again.'
+              'Server did not respond in 20s. Restart the app (python app.py) and try again.'
             );
           }
           throw e;
@@ -2251,7 +2251,7 @@
         }
       } catch (e) {
         setActionStatus(
-          `Sync: cannot reach app — ${e.message}\nIs the server running? (start.bat / py -3.12 app.py)`,
+          `Sync: cannot reach app — ${e.message}\nIs the server running? (python app.py)`,
           'err'
         );
         setSyncButtonsBusy(false);

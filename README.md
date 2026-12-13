@@ -54,7 +54,7 @@ python app.py
 
 Then open **http://127.0.0.1:5055** in your browser.
 
-On Windows you can also use the helper scripts `start.bat`, `scrape_orders.bat`, `scrape_refunds.bat`, and `enrich_order_images.bat`. `start.bat` runs `configure.py` automatically if no `.env` file exists yet.
+All commands work on Windows, macOS, and Linux. Use `python` (or `py` on Windows) to run them.
 
 ### Initial setup
 
@@ -173,8 +173,7 @@ aliexpress-orders-app/
 ├── build_sqlite.py           Create the database or import old exports
 ├── reset_db.py               Reset the database (asks for confirmation)
 ├── requirements.txt          Python dependencies
-├── .env.example              Configuration template
-└── *.bat                     Windows helper scripts
+└── .env.example              Configuration template
 ```
 
 ## Data audit and maintenance
@@ -190,7 +189,6 @@ aliexpress-orders-app/
 - Never commit `.env`, browser profiles, session files, or the database. The database and downloaded pages contain your personal order history.
 - Login details are optional. You can always log in manually in the browser window instead.
 - By default the web server listens on all network interfaces (`0.0.0.0`) and has no login of its own. Set `ALIEXPRESS_HOST=127.0.0.1` if only this computer should have access, and do not expose the port to the internet.
-- `open_firewall_5055.bat` opens port 5055 in Windows Firewall for access from other devices on your local network. Run it only if you need that.
 
 ## Credits / Acknowledgments
 

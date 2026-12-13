@@ -56,7 +56,6 @@ def main() -> None:
     print()
     print("Next scrapes keep this data (no auto-wipe):")
     print("  py -3.12 scrape_orders.py")
-    print("  or: scrape_orders.bat")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ Usage:
   py -3.12 enrich_order_images.py --max-orders 20
   py -3.12 enrich_order_images.py --order-id 8212805324454408
   py -3.12 enrich_order_images.py --auto-login
-  enrich_order_images.bat
 """
 from __future__ import annotations
 
@@ -290,7 +289,7 @@ def run(
     log(f"Done. Updated item rows: {total_upd}, downloads/exists: {total_dl}")
     log(f"DB: {DB_PATH}")
     log(f"Pictures: {ORDER_IMAGES_DIR}")
-    log("Restart start.bat to refresh the UI.")
+    log("Restart the app (python app.py) to refresh the UI.")
 
 
 def main(argv: list[str] | None = None) -> int:

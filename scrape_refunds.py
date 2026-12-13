@@ -9,7 +9,6 @@ Usage:
   py -3.12 scrape_refunds.py --all           # entire refunds list refresh
   py -3.12 scrape_refunds.py --days 14       # custom recent window
   py -3.12 scrape_refunds.py --auto-login
-  scrape_refunds.bat
 
 Does NOT wipe orders — only upserts refunds and updates order refund totals.
 """
